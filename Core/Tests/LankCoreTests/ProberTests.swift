@@ -7,8 +7,8 @@ import Glibc
 @testable import LankCore
 
 // Outside the test class, where `bind` would mean NSObject's method on a Mac.
-/// A socket bound to a free localhost port. Without `listen`, connections are refused and nobody else can take the port.
-private func bound(listening: Bool) -> (fd: Int32, port: Int) {
+/// A socket listening on a free localhost port.
+private func listener() -> (fd: Int32, port: Int) {
     #if canImport(Darwin)
     let fd = socket(AF_INET, SOCK_STREAM, 0)
     #else
@@ -24,11 +24,18 @@ private func bound(listening: Bool) -> (fd: Int32, port: Int) {
     withUnsafeMutablePointer(to: &a) { p in
         p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
             XCTAssertEqual(bind(fd, $0, len), 0)
-            if listening { XCTAssertEqual(listen(fd, 64), 0) }
+            XCTAssertEqual(listen(fd, 64), 0)
             XCTAssertEqual(getsockname(fd, $0, &len), 0)
         }
     }
     return (fd, Int(UInt16(bigEndian: a.sin_port)))
+}
+
+/// A port nobody uses. It has to be fully closed: Darwin silently drops connections to a port that is bound but not listening.
+private func refusedPort() -> Int {
+    let l = listener()
+    close(l.fd)
+    return l.port
 }
 
 final class ProberTests: XCTestCase {
@@ -39,30 +46,29 @@ final class ProberTests: XCTestCase {
     func jobs(_ n: Int, _ port: Int = 80) -> [(ip: IPv4, port: Int)] { (0 ..< n).map { (ip: IPv4(value: nowhere.value + UInt32($0)), port: port) } }
 
     func testOpenAndRefused() async {
-        let a = bound(listening: true), b = bound(listening: false)
-        defer { close(a.fd); close(b.fd) }
-        let r = await Prober().tcpProbe([(home, a.port), (home, b.port)])
-        XCTAssertEqual(r[home], [a.port: .open, b.port: .refused])
-        let open = await Prober().openPorts(home, ports: [b.port, a.port])
+        let a = listener(), refused = refusedPort()
+        defer { close(a.fd) }
+        let r = await Prober().tcpProbe([(home, a.port), (home, refused)])
+        XCTAssertEqual(r[home], [a.port: .open, refused: .refused])
+        let open = await Prober().openPorts(home, ports: [refused, a.port])
         XCTAssertEqual(open, [a.port])
     }
 
     func testManyConnectionsLeakNothing() async {
-        let a = bound(listening: true), b = bound(listening: false)
-        defer { close(a.fd); close(b.fd) }
+        let a = listener(), refused = refusedPort()
+        defer { close(a.fd) }
         _ = await Prober().tcpProbe([(home, a.port)])
         let before = openDescriptors()
-        let work = (0 ..< 40).map { _ in (ip: home, port: a.port) } + (0 ..< 1000).map { _ in (ip: home, port: b.port) } + jobs(60)
+        let work = (0 ..< 40).map { _ in (ip: home, port: a.port) } + (0 ..< 1000).map { _ in (ip: home, port: refused) } + jobs(60)
         _ = await Prober().tcpProbe(work, timeout: 0.1)
         XCTAssertEqual(openDescriptors(), before)
     }
 
     func testSkipAndBudget() async {
-        let b = bound(listening: false)
-        defer { close(b.fd) }
-        let skipped = await Prober().tcpProbe([(home, b.port)], skip: { _ in true })
+        let refused = refusedPort()
+        let skipped = await Prober().tcpProbe([(home, refused)], skip: { _ in true })
         XCTAssertTrue(skipped.isEmpty)
-        let late = await Prober().tcpProbe([(home, b.port)], budget: 0)
+        let late = await Prober().tcpProbe([(home, refused)], budget: 0)
         XCTAssertTrue(late.isEmpty)
     }
 
@@ -90,8 +96,7 @@ final class ProberTests: XCTestCase {
     }
 
     func testRunningOutOfDescriptors() async {
-        let b = bound(listening: false)
-        defer { close(b.fd) }
+        let refused = refusedPort()
         var old = rlimit()
         #if canImport(Darwin)
         let kind = RLIMIT_NOFILE
@@ -102,9 +107,9 @@ final class ProberTests: XCTestCase {
         var low = old
         low.rlim_cur = rlim_t(((0 ..< 1024).last { fcntl($0, F_GETFD) != -1 } ?? 0) + 6)
         XCTAssertEqual(setrlimit(kind, &low), 0)
-        let r = await Prober().tcpProbe(jobs(40) + [(home, b.port)], timeout: 0.05)
+        let r = await Prober().tcpProbe(jobs(40) + [(home, refused)], timeout: 0.05)
         XCTAssertEqual(setrlimit(kind, &old), 0)
-        XCTAssertEqual(r[home], [b.port: .refused], "should wait for free descriptors instead of dropping work")
+        XCTAssertEqual(r[home], [refused: .refused], "should wait for free descriptors instead of dropping work")
     }
 
     /// 253 silent addresses on four ports have to fit in the time an active scan allows.
@@ -118,7 +123,11 @@ final class ProberTests: XCTestCase {
     func testPing() async throws {
         guard let ms = await Prober().ping(home, timeout: 1) else { throw XCTSkip("this machine does not allow unprivileged ping") }
         XCTAssertLessThan(ms, 100)
+        #if canImport(Darwin)
+        let other = home // 127.0.0.2 is not set up on Apple systems
+        #else
         let other = IPv4("127.0.0.2")!
+        #endif
         let r = await Prober().pingSweep([home, nowhere, other], timeout: 0.3)
         XCTAssertEqual(Set(r.keys), [home, other])
     }
