@@ -40,6 +40,8 @@ jobs:
 
   preview:
     name: Tests and screenshots
+    # Only when started by hand, so a normal push just builds the app.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 25
     steps:

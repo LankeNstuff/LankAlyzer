@@ -275,10 +275,10 @@ private struct ScanProblem: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.alert).accessibilityHidden(true)
-                    Text(isDenied ? "Local network access is off" : "The scan did not finish").font(.head).foregroundStyle(Ink.alert)
+                    Text(isDenied ? "Local network access is off" : "Scan problem").font(.head).foregroundStyle(Ink.alert)
                 }
                 Text(message).font(.bodyText).foregroundStyle(Ink.ink).fixedSize(horizontal: false, vertical: true)
-                if isDenied {
+                if isDenied || model.localNetworkAccess == .unknown && model.link != nil {
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }

@@ -47,8 +47,9 @@ public enum AirPortImport {
 
     /// Only a time of day is given. One later than now must be from yesterday.
     static func time(_ s: String, now: Date, calendar: Calendar) -> Date? {
-        guard let r = s.range(of: #"\d{1,2}[:.]\d{2}([:.]\d{2})?"#, options: .regularExpression) else { return nil }
+        guard let r = s.range(of: #"[0-9]{1,2}[:.][0-9]{2}([:.][0-9]{2})?"#, options: .regularExpression) else { return nil }
         let p = s[r].split(whereSeparator: { $0 == ":" || $0 == "." }).compactMap { Int($0) }
+        guard p.count >= 2 else { return nil }
         var h = p[0]
         let l = s.lowercased()
         if l.contains("pm"), h < 12 { h += 12 } else if l.contains("am"), h == 12 { h = 0 }

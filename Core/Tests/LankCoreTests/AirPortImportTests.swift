@@ -28,6 +28,7 @@ final class AirPortImportTests: XCTestCase {
         let r = AirPortImport.parse("\"a \"\"b\"\", c\", \"00:81:C4:E6:69:12\", \"-40\", \"6\", \"6:35:09 PM\"\r\nplain, name,00:81:C4:E6:69:13,-41,6,18:00\n", now: now, calendar: cal)
         XCTAssertEqual(r.map(\.ssid), ["a \"b\", c", "plain, name"])
         XCTAssertEqual(now.timeIntervalSince(r[0].lastSeen), 291)
+        XCTAssertEqual(AirPortImport.parse("\"x\", \"00:81:C4:E6:69:12\", \"-40\", \"6\", \"٦:٣٥:٠٩\"", now: now).count, 1, "other digits must not crash")
         XCTAssertEqual(AirPortImport.parse("\"x\",\"00:81:C4:E6:69:12\",\"-40\",\"999\"", now: now).count, 0)
     }
     func testTwins() {

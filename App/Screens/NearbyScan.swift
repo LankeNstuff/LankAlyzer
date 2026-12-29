@@ -1,5 +1,6 @@
 import SwiftUI
 import LankCore
+import UniformTypeIdentifiers
 
 /// Listing nearby networks with nothing but the iPhone: scan in Apple's AirPort Utility, copy, paste here.
 struct NearbyScanGuide: View {
@@ -46,7 +47,7 @@ struct NearbyScanGuide: View {
             Hairline()
             GuideStep(number: 3, title: "Scan", text: "Open AirPort Utility, tap Wi-Fi Scan, then Scan. Give it about 30 seconds, walking around if you like, then stop it.") { EmptyView() }
             Hairline()
-            GuideStep(number: 4, title: "Copy the results", text: "Tap the share button and choose Copy.") { EmptyView() }
+            GuideStep(number: 4, title: "Copy the results", text: "Tap the share button and choose Copy. If there is no Copy, save it to Files instead.") { EmptyView() }
         }
         .card()
     }
@@ -57,24 +58,37 @@ struct PasteScan: View {
     @Environment(AppModel.self) private var model
     var onImported: () -> Void = {}
     @State private var failed = false
+    @State private var choosingFile = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             PasteButton(payloadType: String.self) { items in
                 let text = items.joined(separator: "\n")
-                Task { @MainActor in
-                    let n = model.importAirScan(text)
-                    failed = n == 0
-                    if n > 0 { onImported() }
-                }
+                Task { @MainActor in bring(text) }
             }
             .buttonBorderShape(.roundedRectangle(radius: 0)).tint(Ink.ink).controlSize(.large)
             .accessibilityHint("Imports a scan copied from AirPort Utility")
+            Button { choosingFile = true } label: { Label("Choose a saved file", systemImage: "folder") }
+                .buttonStyle(LineButtonStyle())
+                .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.text, .commaSeparatedText, .data]) { result in
+                    guard case let .success(url) = result else { return }
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    bring((try? Data(contentsOf: url)).map { String(decoding: $0.prefix(20_000_000), as: UTF8.self) } ?? "")
+                }
             if failed {
                 Label("No networks found in what you pasted. Copy the results from AirPort Utility and try again.", systemImage: "exclamationmark.triangle.fill")
                     .font(.smallBold).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+private extension PasteScan {
+    func bring(_ text: String) {
+        let n = model.importAirScan(text)
+        failed = n == 0
+        if n > 0 { onImported() }
     }
 }
 

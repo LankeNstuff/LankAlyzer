@@ -133,10 +133,10 @@ private struct AlertSection: View {
         @Bindable var model = model
         SetupSection(title: "Alerts") {
             Toggle(isOn: $model.alertsEnabled) { Text("New device alerts").font(.bodyBold).foregroundStyle(Ink.ink) }
-                .tint(Ink.cobalt).frame(minHeight: 44)
+                .tint(Ink.cobalt).frame(minHeight: 44).disabled(model.isDemo)
             Words("Tells you when a scan finds a device it hasn't seen on that network before. iOS only lets this app scan while it's open, so it can't watch in the background.")
             Button(role: .destructive) { asksToForget = true } label: { Text("Forget known devices").frame(maxWidth: .infinity) }
-                .buttonStyle(LineButtonStyle())
+                .buttonStyle(LineButtonStyle()).disabled(model.isDemo)
                 .confirmationDialog("Forget known devices?", isPresented: $asksToForget, titleVisibility: .visible) {
                     Button("Forget all", role: .destructive) { model.forgetKnownDevices() }
                     Button("Cancel", role: .cancel) {}
@@ -219,7 +219,7 @@ private struct AboutSection: View {
     var body: some View {
         SetupSection(title: "About") {
             FactRow("Version", version, last: true)
-            Words("Vendor names from the IEEE registry. Everything stays on this iPhone.")
+            Words("Vendor names from the IEEE registry. Results stay on this iPhone. An active scan asks your network's name server what devices are called.")
         }
     }
 

@@ -34,7 +34,7 @@ final class NetworkMonitor {
             return
         }
         var new = LinkInfo(ip: a.ip, prefix: a.prefix, gateway: nil, ipv6: a.ipv6)
-        new.gateway = gateways.first { new.subnet.contains($0) }
+        new.gateway = gateways.first { new.subnet.contains($0) } ?? Self.routeTableGateway(interface).flatMap { new.subnet.contains($0) ? $0 : nil }
         let sameNetwork = link?.ip == new.ip && link?.gateway == new.gateway
         if sameNetwork { new.systemSSID = link?.systemSSID; new.systemBSSID = link?.systemBSSID }
         guard new != link else { return }
@@ -78,6 +78,17 @@ final class NetworkMonitor {
         // Link-local addresses are the least interesting, so they go last.
         let sorted = v6.filter { !$0.lowercased().hasPrefix("fe80") } + v6.filter { $0.lowercased().hasPrefix("fe80") }
         return (ip, prefix, sorted)
+    }
+
+    /// The default route's IPv4 router, read from the system routing table. Used when the path monitor reports none.
+    static func routeTableGateway(_ interface: String) -> IPv4? {
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, 2 /* NET_RT_FLAGS */, 0x2 /* RTF_GATEWAY */]
+        var size = 0
+        guard sysctl(&mib, 6, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        size += 1024 // the table can grow between the two calls
+        var b = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 6, &b, &size, nil, 0) == 0 else { return nil }
+        return RouteTable.defaultGateway(in: b.prefix(size), interfaceIndex: UInt16(truncatingIfNeeded: if_nametoindex(interface)))
     }
 
     /// Bytes received and sent by the whole phone over Wi-Fi.

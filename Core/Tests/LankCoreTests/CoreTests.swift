@@ -110,3 +110,47 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try d.decode([ScanRecord].self, from: Exporter.json([r]))[0].devices, [NetDevice(id: "1", ip: IPv4("10.0.0.2"), name: "=HYPERLINK(\"x\")", firstSeen: Date(timeIntervalSince1970: floor(r.devices[0].firstSeen.timeIntervalSince1970)), lastSeen: Date(timeIntervalSince1970: floor(r.devices[0].lastSeen.timeIntervalSince1970)))])
     }
 }
+
+final class KnownDeviceTests: XCTestCase {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    func dev(_ ip: String, host: String? = nil, name: String? = nil, me: Bool = false) -> NetDevice {
+        NetDevice(id: ip, ip: IPv4(ip), name: name, hostname: host, isSelf: me, firstSeen: t0.addingTimeInterval(9e6))
+    }
+    func testNamedDeviceThatAnswersWithoutItsName() {
+        var k = KnownDevices()
+        _ = k.reconcile([dev("10.0.0.20", host: "tv.local")], networkKey: "n", at: t0)
+        XCTAssertFalse(k.reconcile([dev("10.0.0.20")], networkKey: "n", at: t0 + 3600)[0].isNew)
+        XCTAssertTrue(k.reconcile([dev("10.0.0.21")], networkKey: "n", at: t0 + 3600)[0].isNew)
+        XCTAssertTrue(k.reconcile([dev("10.0.0.20")], networkKey: "n", at: t0 + 30 * 86400)[0].isNew, "an address says nothing after a month")
+    }
+    func testStrangerAtAKnownAddress() {
+        var k = KnownDevices()
+        _ = k.reconcile([dev("10.0.0.20", host: "tv.local")], networkKey: "n", at: t0)
+        XCTAssertTrue(k.reconcile([dev("10.0.0.20", host: "stranger.local")], networkKey: "n", at: t0 + 60)[0].isNew)
+    }
+    func testSameHostHeardTwoWays() {
+        var k = KnownDevices()
+        _ = k.reconcile([dev("10.0.0.20", host: "TV.lan")], networkKey: "n", at: t0)
+        XCTAssertFalse(k.reconcile([dev("10.0.0.33", host: "tv.local")], networkKey: "n", at: t0 + 60)[0].isNew)
+    }
+    func testOwnNameDoesNotVouchForStrangers() {
+        var k = KnownDevices()
+        _ = k.reconcile([dev("10.0.0.2", name: "iPhone", me: true)], networkKey: "n", at: t0)
+        let r = k.reconcile([dev("10.0.0.2", name: "iPhone", me: true), dev("10.0.0.9", host: "iPhone-2.local", name: "iPhone")], networkKey: "n", at: t0 + 60)
+        XCTAssertEqual(r.map(\.isNew), [false, true])
+    }
+    func testAddressBasedHostnamesIdentifyNobody() {
+        XCTAssertNil(KnownDevices.hostLabel(dev("10.0.0.20", host: "host-10-0-0-20.lan")))
+    }
+    func testAnotherPlaceAndMove() {
+        var k = KnownDevices()
+        let home = ["a", "b", "c"].enumerated().map { dev("10.0.0.\($0.offset + 2)", host: $0.element + ".local") }
+        let friend = ["x", "y", "z"].enumerated().map { dev("10.0.0.\($0.offset + 2)", host: $0.element + ".local") }
+        _ = k.reconcile(home, networkKey: "net", at: t0)
+        XCTAssertTrue(k.looksLikeAnotherPlace(friend, networkKey: "net"))
+        XCTAssertFalse(k.looksLikeAnotherPlace(friend + [home[0]], networkKey: "net"))
+        k.move(from: "net", to: "ssid:home")
+        XCTAssertFalse(k.knows(networkKey: "net"))
+        XCTAssertEqual(k.reconcile([home[0], friend[0]], networkKey: "ssid:home", at: t0 + 60).map(\.isNew), [false, true])
+    }
+}

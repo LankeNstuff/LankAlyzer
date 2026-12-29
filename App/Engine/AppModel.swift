@@ -117,6 +117,8 @@ final class AppModel {
     /// Changes whenever results still on their way would belong to another network.
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var scan: (id: UUID, task: Task<Void, Never>, session: ScanSession?)?
+    /// Kept so that changing networks or starting the demo stops it at once.
+    @ObservationIgnored private var inspectWork: Task<(best: Double?, answers: [Int: Prober.PortState], name: String?), Never>?
     @ObservationIgnored private var liveTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var meter = TrafficMeter()
 
@@ -194,6 +196,7 @@ final class AppModel {
         let gainedRouter = old?.gateway == nil && new?.gateway != nil
         let moved = old?.ip != new?.ip || old?.prefix != new?.prefix || (old?.gateway != new?.gateway && !gainedRouter)
         refreshReadings()
+        if moved { localNetworkAccess = .unknown; inspectWork?.cancel() }
         guard moved else {
             if gainedRouter, scan == nil, lastScan == nil { showLastScan() }
             return
@@ -221,8 +224,23 @@ final class AppModel {
     }
 
     private func remember(ssid: String, for l: LinkInfo) {
-        guard l.gateway != nil, networks.ssids[Self.addressKey(l)] != ssid else { return }
-        networks.ssids[Self.addressKey(l)] = ssid
+        let address = Self.addressKey(l)
+        guard l.gateway != nil, networks.ssids[address] != ssid else { return }
+        if networks.ssids[address] == nil {
+            // The network was only known by its addresses until now. Keep what was learned about it.
+            let named = NetworkIdentity.key(ssid: ssid, subnet: nil, gateway: nil)
+            if known.knows(networkKey: address), !known.knows(networkKey: named) {
+                known.move(from: address, to: named)
+                if networks.activelyScanned.remove(address) != nil { networks.activelyScanned.insert(named) }
+                if isLoaded { store.save(known) }
+                if !isDemo {
+                    for i in history.indices where history[i].networkKey == address { history[i].networkKey = named }
+                    if lastScan?.networkKey == address { lastScan?.networkKey = named }
+                    saveHistory()
+                }
+            }
+        }
+        networks.ssids[address] = ssid
         saveNetworks()
     }
 
@@ -284,17 +302,24 @@ final class AppModel {
         if session.heardAnything {
             localNetworkAccess = .allowed
         } else if session.isDenied || session.mode == .active {
-            localNetworkAccess = .probablyDenied
+            // Silence alone proves nothing: some networks stop devices from reaching each other.
+            localNetworkAccess = session.isDenied ? .probablyDenied : .unknown
             devices = lastScan?.devices ?? []
             scanError = session.isDenied
                 ? "iOS is blocking LankAlyzer from the local network. Turn it on in Settings > Privacy & Security > Local Network, then scan again."
-                : "Nothing answered, not even the router. Check that LankAlyzer is turned on in Settings > Privacy & Security > Local Network, then scan again."
+                : session.link.subnet.scanTargets().isEmpty
+                ? "This network gives your iPhone an address with no neighbours, so there is nothing to contact."
+                : "Nothing answered, not even the router. This network may keep devices apart, as many public ones do. If it's your own, check that LankAlyzer is turned on in Settings > Privacy & Security > Local Network."
             return
         }
         if let ssid = readName ?? session.link.systemSSID { remember(ssid: ssid, for: session.link) }
         let key = networkKey(session.link), now = Date()
-        var found = known.reconcile(session.devices, networkKey: key, at: now)
-        if session.mode == .active, !networks.activelyScanned.contains(key) {
+        let isNamed = (readName ?? session.link.systemSSID) != nil
+        // A scan that heard nothing must not become the list later scans are compared with, and neither must another
+        // place that happens to use the same addresses.
+        let isComparable = session.heardAnything && (isNamed || !known.looksLikeAnotherPlace(session.devices, networkKey: key))
+        var found = isComparable ? known.reconcile(session.devices, networkKey: key, at: now) : session.devices
+        if isComparable, session.mode == .active, !networks.activelyScanned.contains(key) {
             // The first active scan also turns up devices that earlier passive scans could not have noticed.
             for i in found.indices where !found[i].sources.contains(.bonjour) { found[i].isNew = false }
             networks.activelyScanned.insert(key)
@@ -326,15 +351,22 @@ final class AppModel {
             isAlive = true
         } else {
             let prober = Prober(interface: monitor.interface)
-            async let checked = prober.tcpProbe(Prober.commonPorts.map { (ip: ip, port: $0) }, timeout: 0.8)
-            async let looked = prober.reverseDNS(ip, timeout: 1.5)
-            for _ in 0 ..< 4 {
-                if let ms = await prober.ping(ip, timeout: 0.6) { best = min(ms, best ?? ms) }
+            let work = Task { () -> (best: Double?, answers: [Int: Prober.PortState], name: String?) in
+                async let checked = prober.tcpProbe(Prober.commonPorts.map { (ip: ip, port: $0) }, timeout: 0.8)
+                async let looked = prober.reverseDNS(ip, timeout: 1.5)
+                var fastest: Double?
+                for _ in 0 ..< 4 where !Task.isCancelled {
+                    if let ms = await prober.ping(ip, timeout: 0.6) { fastest = min(ms, fastest ?? ms) }
+                }
+                return (fastest, await checked[ip] ?? [:], await looked)
             }
-            let answers = await checked[ip] ?? [:]
-            name = await looked
-            ports = answers.filter { $0.value == .open }.map(\.key)
-            isAlive = best != nil || !answers.isEmpty
+            inspectWork = work
+            let r = await work.value
+            inspectWork = nil
+            best = r.best
+            name = r.name
+            ports = r.answers.filter { $0.value == .open }.map(\.key)
+            isAlive = best != nil || !r.answers.isEmpty
         }
         guard started == epoch, scan == nil, isAlive, let i = devices.firstIndex(where: { $0.id == device.id }) else { return }
         var d = devices[i]
@@ -639,6 +671,7 @@ final class AppModel {
     }
 
     func forgetKnownDevices() {
+        guard !isDemo else { return }
         known.forgetAll()
         networks.activelyScanned = []
         saveNetworks()
@@ -652,6 +685,7 @@ final class AppModel {
         guard on != isDemo else { return }
         epoch += 1
         cancelScan()
+        inspectWork?.cancel()
         clearAir()
         scanError = nil
         if on {
