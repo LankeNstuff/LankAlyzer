@@ -1,6 +1,291 @@
 import SwiftUI
+import UIKit
 import LankCore
 
+extension BluetoothDevice {
+    /// Maker and likely kind, as far as the device says.
+    var summary: String {
+        let parts = [advert.maker, advert.kind?.label].compactMap { $0 }
+        return parts.isEmpty ? "Unknown maker" : parts.joined(separator: ", ")
+    }
+
+    var symbol: String {
+        switch advert.kind {
+        case .smartTag, .tile: return "tag.fill"
+        case .heartRate: return "heart.fill"
+        case .cycling: return "bicycle"
+        case .input: return "keyboard"
+        case .environment: return "thermometer.medium"
+        case .beacon: return "dot.radiowaves.left.and.right"
+        case .fastPair: return "link"
+        case .googleServices, nil: return "wave.3.right"
+        }
+    }
+}
+
+/// Bluetooth half of the air screen. Sits inside that screen's scrolling page.
 struct BluetoothPane: View {
-    var body: some View { EmptyView() }
+    private let model = BluetoothModel.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var open: BluetoothDevice?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if model.state == .scanning {
+                BluetoothSummary(devices: model.devices, active: !reduceMotion)
+                if model.devices.isEmpty {
+                    EmptyNote(title: "Listening", message: "Devices appear here as they are heard.") { ProgressView().accessibilityLabel("Working") }
+                } else {
+                    BluetoothList(devices: model.devices) { open = $0 }
+                }
+                Button { model.stop() } label: { Text("Stop listening").frame(maxWidth: .infinity) }.buttonStyle(LineButtonStyle())
+            } else {
+                SkyBanner(seed: 27, active: model.state == .starting && !reduceMotion, minHeight: 210) { EmptyView() }
+                BluetoothStateNote(state: model.state)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .navigationDestination(item: $open) { BluetoothDetail(device: $0) }
+        .onAppear { model.show("list", sceneActive: scenePhase == .active) }
+        .onDisappear { model.hide("list") }
+        .onChange(of: scenePhase) { _, phase in model.setSceneActive(phase == .active) }
+    }
+}
+
+/// Why nothing is being heard, and what to do about it.
+struct BluetoothStateNote: View {
+    let state: BluetoothState
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        switch state {
+        case .off:
+            EmptyNote(title: "Bluetooth devices nearby", message: "Lists Bluetooth devices nearby. Nothing is joined or connected to. Many don't share a name, and iOS replaces their addresses with made-up ones.") {
+                Button("Start") { BluetoothModel.shared.start() }.buttonStyle(SlabButtonStyle()).padding(.top, 6)
+            }
+        case .starting:
+            EmptyNote(title: "Starting Bluetooth", message: "iOS may ask whether LankAlyzer can use Bluetooth.") { ProgressView().accessibilityLabel("Working") }
+        case .unauthorised:
+            EmptyNote(title: "Bluetooth isn't allowed", message: "Turn on Bluetooth for LankAlyzer in Settings, then come back here.") {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+                .buttonStyle(SlabButtonStyle()).padding(.top, 6)
+            }
+        case .poweredOff:
+            EmptyNote(title: "Bluetooth is off", message: "Turn it on in Settings or Control Center. Listening starts by itself.")
+        case .unsupported:
+            EmptyNote(title: "Bluetooth isn't available", message: "This device can't listen for Bluetooth devices.")
+        case .scanning:
+            EmptyView()
+        }
+    }
+}
+
+private struct BluetoothSummary: View {
+    let devices: [BluetoothDevice]
+    let active: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SkyBanner(seed: 27, active: active, minHeight: 110) { EmptyView() }
+            HStack(alignment: .top, spacing: 12) {
+                Stat(label: "Devices", value: devices.count.formatted())
+                Stat(label: "Named", value: devices.filter { $0.name != nil }.count.formatted())
+                Stat(label: "Strong signal", value: devices.filter { SignalQuality(rssi: $0.rssi) == .excellent }.count.formatted())
+            }
+            .padding(16)
+        }
+        .background(Ink.sheet)
+        .overlay(CornerFrame())
+    }
+}
+
+// MARK: - List
+
+private enum BluetoothSort: String, CaseIterable, Identifiable {
+    case signal = "Signal", name = "Name"
+    var id: String { rawValue }
+
+    func precedes(_ a: BluetoothDevice, _ b: BluetoothDevice, levels: [UUID: Int]) -> Bool {
+        let la = levels[a.id] ?? a.rssi, lb = levels[b.id] ?? b.rssi
+        if self == .name {
+            // Devices without a name go last.
+            if (a.name == nil) != (b.name == nil) { return a.name != nil }
+            let order = a.displayName.localizedStandardCompare(b.displayName)
+            if order != .orderedSame { return order == .orderedAscending }
+        }
+        return la != lb ? la > lb : a.id.uuidString < b.id.uuidString
+    }
+}
+
+private struct BluetoothFilter: Equatable {
+    var namedOnly = false
+    var search = ""
+
+    private var query: String { search.trimmingCharacters(in: .whitespaces) }
+    var isActive: Bool { namedOnly || !query.isEmpty }
+
+    func includes(_ d: BluetoothDevice) -> Bool {
+        if namedOnly && d.name == nil { return false }
+        let q = query
+        return q.isEmpty || d.displayName.localizedStandardContains(q) || d.summary.localizedStandardContains(q)
+    }
+}
+
+/// Knows when a finger is likely on the list. Not observed, so noting a touch never redraws anything.
+@MainActor private final class TouchWatch {
+    var pressed = false
+    var lastMove = Date.distantPast
+    var isBusy: Bool { pressed || abs(lastMove.timeIntervalSinceNow) < 2 }
+}
+
+private struct BluetoothList: View {
+    let devices: [BluetoothDevice]
+    let onOpen: (BluetoothDevice) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var filter = BluetoothFilter()
+    @State private var sort = BluetoothSort.signal
+    @State private var memory = SignalMemory<UUID>()
+    /// Rows as last settled. A device that has since left keeps its place until the next re-sort.
+    @State private var settled: [BluetoothDevice] = []
+    // The re-sort task keeps the values it started with, so it reads the devices from here.
+    @State private var latest: [BluetoothDevice] = []
+    @State private var touch = TouchWatch()
+
+    var body: some View {
+        let shown = visible
+        VStack(alignment: .leading, spacing: 12) {
+            BluetoothSearch(text: $filter.search)
+            controls
+            SectionTitle("Devices", trailing: filter.isActive ? "\(shown.count.formatted()) of \(devices.count.formatted())" : nil)
+            if shown.isEmpty { nothing } else { rows(shown) }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { _ in touch.lastMove = Date() }
+        .onChange(of: devices, initial: true) { _, now in
+            latest = now
+            if settled.isEmpty { settle(now, exact: true) }
+        }
+        .onChange(of: sort) { settle(devices, exact: true) }
+        .onChange(of: filter) { settle(devices, exact: true) }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                if !Task.isCancelled && !touch.isBusy { settle(latest, exact: false) }
+            }
+        }
+    }
+
+    private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { sortMenu; namedToggle; Spacer(minLength: 0) }
+            VStack(alignment: .leading, spacing: 10) { sortMenu; namedToggle }
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort by", selection: $sort) {
+                ForEach(BluetoothSort.allCases) { Text($0.rawValue).tag($0) }
+            }
+        } label: {
+            Label("Sort by \(sort.rawValue.lowercased())", systemImage: "arrow.up.arrow.down").lineLimit(1)
+                .font(.bodyBold).foregroundStyle(Ink.ink).padding(.horizontal, 14).frame(minHeight: 46)
+                .background(Ink.sheet).overlay(CornerFrame()).contentShape(Rectangle())
+        }
+    }
+
+    private var namedToggle: some View {
+        Button { filter.namedOnly.toggle() } label: {
+            Label("Named only", systemImage: "textformat").lineLimit(1)
+                .font(.bodyBold).foregroundStyle(filter.namedOnly ? Ink.onInk : Ink.ink).padding(.horizontal, 14).frame(minHeight: 46)
+                .background(filter.namedOnly ? Ink.ink : Ink.sheet).overlay(CornerFrame()).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(filter.namedOnly ? .isSelected : [])
+    }
+
+    private var nothing: some View {
+        EmptyNote(title: "No matches", message: "None of the devices heard so far fit these filters.") {
+            Button("Clear filters") { filter = BluetoothFilter() }.buttonStyle(LineButtonStyle())
+        }
+    }
+
+    private func rows(_ shown: [BluetoothDevice]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(shown) { d in
+                Button { onOpen(d) } label: { BluetoothRow(device: d) }
+                    .buttonStyle(WatchedButtonStyle(touch: touch)).accessibilityHint("Shows how close it is")
+                if d.id != shown.last?.id { Hairline().padding(.horizontal, 16) }
+            }
+        }
+        .background(Ink.sheet)
+        .overlay(CornerFrame())
+    }
+
+    /// Settled order with fresh values, newcomers at the end until the next re-sort.
+    private var visible: [BluetoothDevice] {
+        let byID = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let placed = Set(settled.map(\.id))
+        return settled.map { byID[$0.id] ?? $0 } + devices.filter { !placed.contains($0.id) && filter.includes($0) }
+    }
+
+    private func settle(_ now: [BluetoothDevice], exact: Bool) {
+        memory.update(now.map { (id: $0.id, rssi: $0.rssi) }, exact: exact)
+        let levels = memory.levels, key = sort, wanted = filter
+        let next = now.filter(wanted.includes).sorted { key.precedes($0, $1, levels: levels) }
+        let moved = next.map(\.id) != settled.map(\.id)
+        withAnimation(moved && !reduceMotion ? .easeInOut(duration: 0.25) : nil) { settled = next }
+    }
+}
+
+/// Plain look, but remembers that a finger is down.
+private struct WatchedButtonStyle: ButtonStyle {
+    let touch: TouchWatch
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+            .onChange(of: configuration.isPressed) { _, down in touch.pressed = down }
+    }
+}
+
+private struct BluetoothSearch: View {
+    @Binding var text: String
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Ink.soft).accessibilityHidden(true)
+            TextField("", text: $text, prompt: Text("Name, maker or kind").foregroundStyle(Ink.soft))
+                .font(.bodyText).foregroundStyle(Ink.ink).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
+                .accessibilityLabel("Search devices")
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark").foregroundStyle(Ink.ink).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, text.isEmpty ? 14 : 0)
+        .frame(minHeight: 46).background(Ink.sheet).overlay(CornerFrame())
+    }
+}
+
+private struct BluetoothRow: View {
+    let device: BluetoothDevice
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: device.symbol).font(.system(size: 18)).foregroundStyle(Ink.ink).frame(width: 28).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(device.displayName).font(.bodyBold).foregroundStyle(device.name == nil ? Ink.soft : Ink.ink).lineLimit(2).multilineTextAlignment(.leading)
+                Text(device.summary).font(.small).foregroundStyle(Ink.soft).lineLimit(2).multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 6) {
+                SignalBars(rssi: device.rssi)
+                Text("\(device.rssi) dBm").font(.small).foregroundStyle(Ink.ink).monospacedDigit().fixedSize().accessibilityHidden(true)
+            }
+            Image(systemName: "chevron.right").font(.smallBold).foregroundStyle(Ink.soft).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
 }
