@@ -66,7 +66,7 @@ struct SlabLabel: View {
     let text: String
     var size: CGFloat = 26
     var body: some View {
-        Text(text).font(.display(size)).tracking(-size * 0.04).foregroundStyle(.white)
+        Text(text).font(.display(size)).tracking(-size * 0.04).foregroundStyle(Ink.onInk)
             .lineLimit(3).fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(SlabShape(notch: 10).fill(Ink.ink))
@@ -135,12 +135,14 @@ private struct AirFilter: Equatable {
 }
 
 private enum AirTab: Hashable { case networks, channels }
+private enum AirKind: Hashable { case wifi, bluetooth }
 
 // MARK: - Screen
 
 struct AirScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var kind = AirKind.wifi
     @State private var tab = AirTab.networks
     @State private var filter = AirFilter()
     @State private var sort = AirSort.signal
@@ -161,11 +163,15 @@ struct AirScreen: View {
     }
 
     @ViewBuilder private var demoTag: some View {
-        if model.isDemo { Tag("Demo") }
+        if model.isDemo, kind == .wifi { Tag("Demo") }
     }
 
     @ViewBuilder private var content: some View {
-        if model.accessPoints.isEmpty { AirEmpty() } else { results }
+        SlabPicker(options: [(AirKind.wifi, "Wi-Fi"), (AirKind.bluetooth, "Bluetooth")], selection: $kind)
+        switch kind {
+        case .wifi: if model.accessPoints.isEmpty { AirEmpty() } else { results }
+        case .bluetooth: BluetoothPane()
+        }
     }
 
     @ViewBuilder private var results: some View {
@@ -453,7 +459,7 @@ private struct NetworkList: View {
 private struct SlabToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
-            configuration.label.font(.bodyBold).foregroundStyle(configuration.isOn ? Color.white : Ink.ink)
+            configuration.label.font(.bodyBold).foregroundStyle(configuration.isOn ? Ink.onInk : Ink.ink)
                 .padding(.horizontal, 14).frame(minHeight: 46)
                 .background(configuration.isOn ? Ink.ink : Ink.sheet).overlay(CornerFrame()).contentShape(Rectangle())
         }

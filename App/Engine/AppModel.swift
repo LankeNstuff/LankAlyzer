@@ -104,13 +104,13 @@ final class AppModel {
 
     private var networks = Store.Networks()
     @ObservationIgnored private let store = Store()
-    @ObservationIgnored private let monitor = NetworkMonitor()
+    @ObservationIgnored let monitor = NetworkMonitor()
     @ObservationIgnored private let notifier = Notifier()
     @ObservationIgnored private var known = KnownDevices()
     /// Every stored reading, whichever network it came from.
     @ObservationIgnored private var allReadings: [WiFiReading] = []
     /// The network really joined, also while the demo shows an invented one.
-    @ObservationIgnored private var realLink: LinkInfo?
+    @ObservationIgnored private(set) var realLink: LinkInfo?
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var isLoaded = false
@@ -584,6 +584,7 @@ final class AppModel {
         if let last = allReadings.last, last.date >= r.date { allReadings.removeAll { $0.date == r.date } }
         allReadings = Array((allReadings + [r]).sorted { $0.date < $1.date }.suffix(600))
         if isLoaded { store.save(allReadings) }
+        RoomModel.shared.received(r)
         if let l = realLink, let ssid = r.ssid, r.localIP == l.ip.description { remember(ssid: ssid, for: l) }
         if !isDemo { refreshReadings() }
     }

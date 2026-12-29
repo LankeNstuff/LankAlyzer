@@ -79,7 +79,7 @@ private struct ScanHero: View {
     @ViewBuilder private var subtitle: some View {
         if let reading = model.currentReading, let rssi = reading.rssi {
             HStack(spacing: 10) {
-                SignalBars(rssi: rssi, color: .white).accessibilityHidden(true)
+                SignalBars(rssi: rssi, color: Ink.onInk).accessibilityHidden(true)
                 Text(ScanWords.signal(rssi)).font(.bodyBold).monospacedDigit()
             }
             Text("Measured at \(ScanWords.time(reading.date))").font(.small).foregroundStyle(Ink.pale)
@@ -94,7 +94,7 @@ private struct ScanHero: View {
     private func addressLine(_ label: String, _ ip: IPv4) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label).font(.small).foregroundStyle(Ink.pale)
-            Text(ip.description).font(.mono).foregroundStyle(.white)
+            Text(ip.description).font(.mono).foregroundStyle(Ink.onInk)
         }
         .accessibilityElement(children: .combine)
     }
@@ -104,7 +104,7 @@ private struct ScanHero: View {
             draft = model.networkName == "This network" ? "" : model.networkName
             renaming = true
         } label: {
-            Image(systemName: "pencil").font(.title3).foregroundStyle(.white).frame(width: 44, height: 44).contentShape(Rectangle())
+            Image(systemName: "pencil").font(.title3).foregroundStyle(Ink.onInk).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Rename network")
@@ -225,7 +225,7 @@ private struct ScanProgressPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(progress.stage).font(.head).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+                    Text(progress.stage).font(.head).foregroundStyle(Ink.onInk).fixedSize(horizontal: false, vertical: true)
                     Text("\(ScanWords.count(progress.found, "device", "devices")) found")
                         .font(.small).monospacedDigit().foregroundStyle(Ink.pale)
                 }
@@ -240,15 +240,15 @@ private struct ScanProgressPanel: View {
 
     private var cancelButton: some View {
         Button(action: cancel) {
-            Text("Cancel").font(.bodyBold).foregroundStyle(.white).padding(.horizontal, 14).frame(minHeight: 44)
-                .overlay(Rectangle().stroke(Color.white, lineWidth: 1)).contentShape(Rectangle())
+            Text("Cancel").font(.bodyBold).foregroundStyle(Ink.onInk).padding(.horizontal, 14).frame(minHeight: 44)
+                .overlay(Rectangle().stroke(Ink.onInk, lineWidth: 1)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Cancel scan")
     }
 
     private var bar: some View {
-        Rectangle().fill(Color.white.opacity(0.28)).frame(height: 6)
+        Rectangle().fill(Ink.onInk.opacity(0.28)).frame(height: 6)
             .overlay {
                 Rectangle().fill(Ink.sky).scaleEffect(x: CGFloat(fraction), y: 1, anchor: .leading)
                     .animation(reduceMotion ? nil : .linear(duration: 0.3), value: fraction)

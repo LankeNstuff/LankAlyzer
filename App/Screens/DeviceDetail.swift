@@ -122,7 +122,7 @@ private struct DeviceCheckButton: View {
                     Text(isChecking ? "Checking" : "Check again")
                     Spacer()
                     if isChecking {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Ink.onInk)
                     } else {
                         Image(systemName: "arrow.clockwise").accessibilityHidden(true)
                     }
@@ -147,7 +147,7 @@ struct ScanSkyPanel<Content: View>: View {
 
     var body: some View {
         content
-            .foregroundStyle(.white)
+            .foregroundStyle(Ink.onInk)
             .padding(.horizontal, 16).padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(SlabShape(notch: 16).fill(Ink.ink))
@@ -169,7 +169,7 @@ struct ScanLightTag: View {
     let text: String
     var body: some View {
         Text(text).font(.smallBold).foregroundStyle(Ink.ink).padding(.horizontal, 7).padding(.vertical, 3)
-            .background(Color.white).fixedSize()
+            .background(Ink.onInk).fixedSize()
     }
 }
 

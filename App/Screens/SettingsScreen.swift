@@ -4,6 +4,7 @@ import LankCore
 struct SettingsScreen: View {
     var body: some View {
         Page(title: "setup.", seed: 41) {
+            LookSection()
             ShortcutSection()
             SensorSection()
             AlertSection()
@@ -33,6 +34,16 @@ private struct Words: View {
 }
 
 // MARK: - Sections
+
+private struct LookSection: View {
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("Look")
+            SlabPicker(options: Appearance.allCases.map { ($0, $0.label) }, selection: $appearance)
+        }
+    }
+}
 
 private struct ShortcutSection: View {
     @Environment(AppModel.self) private var model

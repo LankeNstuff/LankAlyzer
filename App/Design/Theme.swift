@@ -1,21 +1,41 @@
 import SwiftUI
+import UIKit
 import LankCore
 
-/// Paper, ink and sky: white technical sheet, black slabs, hairlines, and one cobalt-to-cyan accent.
+/// Paper, ink and sky: technical sheet, solid slabs, hairlines, and one cobalt-to-cyan accent.
+/// Dark mode turns the sheet over: black paper, white lines and slabs, same sky.
+/// Text on an `ink` slab is always `onInk`; only text straight on the sky panel is plain white.
 enum Ink {
-    static let paper = Color(red: 0.961, green: 0.961, blue: 0.957)
-    static let sheet = Color(red: 0.988, green: 0.988, blue: 0.984)
-    static let ink = Color(red: 0.035, green: 0.039, blue: 0.047)
-    static let soft = Color(red: 0.32, green: 0.34, blue: 0.37)      // secondary text, 7:1 on paper
-    static let hair = Color(red: 0.72, green: 0.74, blue: 0.76)
-    static let faint = Color(red: 0.87, green: 0.88, blue: 0.89)
-    static let cobalt = Color(red: 0.055, green: 0.31, blue: 0.84)   // accent for text and chart marks
-    static let sky = Color(red: 0.11, green: 0.55, blue: 0.96)
-    static let pale = Color(red: 0.75, green: 0.89, blue: 1.0)
-    static let alert = Color(red: 0.78, green: 0.16, blue: 0.10)     // problems only, always with an icon and words
-    static var skyGradient: LinearGradient {
-        LinearGradient(colors: [cobalt, sky, Color(red: 0.35, green: 0.76, blue: 1)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let paper = pair(0xF5F5F4, 0x0A0B0D)
+    static let sheet = pair(0xFCFCFB, 0x131518)
+    static let ink = pair(0x090A0C, 0xF2F2EF)
+    static let onInk = pair(0xFFFFFF, 0x090A0C)
+    static let soft = pair(0x52575E, 0xA9AEB6)      // secondary text
+    static let hair = pair(0xB8BDC2, 0x4A4F57)
+    static let faint = pair(0xDEE0E3, 0x26292E)
+    static let cobalt = pair(0x0E4FD6, 0x5B9BFF)    // accent for text and chart marks
+    static let sky = pair(0x1C8CF5, 0x1C8CF5)
+    static let pale = pair(0xBFE3FF, 0x0E4FD6)      // secondary text on an ink slab
+    static let alert = pair(0xC7291A, 0xFF7B6E)     // problems only, always with an icon and words
+    static let skyGradient = LinearGradient(colors: [rgb(0x0E4FD6), rgb(0x1C8CF5), rgb(0x59C2FF)], startPoint: .topLeading, endPoint: .bottomTrailing)
+
+    static func rgb(_ v: UInt32) -> Color {
+        Color(red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255)
     }
+    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { t in
+            let v = t.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+        })
+    }
+}
+
+/// Chosen on the setup screen.
+enum Appearance: String, CaseIterable {
+    case system, light, dark
+    static let key = "appearance"
+    var label: String { self == .system ? "Automatic" : rawValue.capitalized }
+    var scheme: ColorScheme? { self == .system ? nil : self == .light ? .light : .dark }
 }
 
 extension Font {
@@ -127,7 +147,7 @@ struct SlabButtonStyle: ButtonStyle {
     var fill: AnyShapeStyle = AnyShapeStyle(Ink.ink)
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.head).foregroundStyle(.white).padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 56)
+        configuration.label.font(.head).foregroundStyle(Ink.onInk).padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 56)
             .background(SlabShape().fill(fill)).opacity(!enabled ? 0.4 : configuration.isPressed ? 0.75 : 1).contentShape(Rectangle())
     }
 }
@@ -150,7 +170,7 @@ struct SlabPicker<T: Hashable>: View {
             ForEach(options, id: \.0) { value, label in
                 Button { selection = value } label: {
                     Text(label).font(.bodyBold).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, minHeight: 44)
-                        .foregroundStyle(selection == value ? .white : Ink.ink)
+                        .foregroundStyle(selection == value ? Ink.onInk : Ink.ink)
                         .background { if selection == value { SlabShape(notch: 8).fill(Ink.ink) } }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(selection == value ? .isSelected : [])
@@ -177,12 +197,12 @@ struct Stat: View {
     let label: String; let value: String; var unit: String?; var onSky = false
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.small).foregroundStyle(onSky ? .white : Ink.soft)
+            Text(label).font(.small).foregroundStyle(onSky ? Color.white : Ink.soft)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value).font(.display(26)).tracking(-0.8).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                 if let u = unit { Text(u).font(.small) }
             }
-            .foregroundStyle(onSky ? .white : Ink.ink)
+            .foregroundStyle(onSky ? Color.white : Ink.ink)
         }
         .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
@@ -193,7 +213,7 @@ struct Tag: View {
     let text: String; var filled = true
     init(_ text: String, filled: Bool = true) { self.text = text; self.filled = filled }
     var body: some View {
-        Text(text).font(.smallBold).foregroundStyle(filled ? .white : Ink.ink).padding(.horizontal, 7).padding(.vertical, 3)
+        Text(text).font(.smallBold).foregroundStyle(filled ? Ink.onInk : Ink.ink).padding(.horizontal, 7).padding(.vertical, 3)
             .background { if filled { Rectangle().fill(Ink.ink) } else { Rectangle().stroke(Ink.ink, lineWidth: 1) } }.fixedSize()
     }
 }

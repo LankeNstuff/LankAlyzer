@@ -22,6 +22,7 @@ struct LiveScreen: View {
     }
 
     @ViewBuilder private var content: some View {
+        LiveTools()
         if model.link == nil && !model.isDemo {
             EmptyNote(title: "Not on Wi-Fi", message: "Join a Wi-Fi network in Settings and the graphs start by themselves.")
         } else {
@@ -29,6 +30,35 @@ struct LiveScreen: View {
             TrafficSection()
             DelaySection()
         }
+    }
+}
+
+// MARK: - Tools
+
+private struct LiveTools: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            tool("Is it my Wi-Fi?", "Compare your Wi-Fi with your internet provider", "stethoscope") { CheckScreen() }
+            Hairline().padding(.horizontal, 16)
+            tool("Signal by room", "Find where your Wi-Fi is weak", "square.grid.3x3.square") { RoomsScreen() }
+        }
+        .background(Ink.sheet).overlay(CornerFrame())
+    }
+
+    private func tool<Screen: View>(_ title: String, _ text: String, _ symbol: String, @ViewBuilder screen: @escaping () -> Screen) -> some View {
+        NavigationLink(destination: screen) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(Ink.ink).frame(width: 30).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.head).foregroundStyle(Ink.ink)
+                    Text(text).font(.small).foregroundStyle(Ink.soft).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.smallBold).foregroundStyle(Ink.soft).accessibilityHidden(true)
+            }
+            .padding(16).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -21,7 +21,7 @@ struct LankAlyzerApp: App {
 
     @ViewBuilder private var root: some View {
         #if DEBUG
-        if let page = DebugLaunch.value("-show") { DebugPage(name: page).preferredColorScheme(.light) } else { RootView() }
+        if let page = DebugLaunch.value("-show") { DebugPage(name: page) } else { RootView() }
         #else
         RootView()
         #endif

@@ -4,6 +4,7 @@ import SwiftUI
 struct WireArt: View {
     var seed: Int
     var active: Bool
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     init(seed: Int, active: Bool) { self.seed = seed; self.active = active }
 
@@ -11,17 +12,18 @@ struct WireArt: View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !active || reduceMotion)) { tl in
             // Phase comes from the clock, so pausing and resuming never makes the strands jump far.
             let t = reduceMotion ? 0 : tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600)
-            Canvas { ctx, size in Self.draw(&ctx, size, seed: seed, t: t) }
+            Canvas { ctx, size in Self.draw(&ctx, size, seed: seed, t: t, dark: scheme == .dark) }
         }
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private static func draw(_ ctx: inout GraphicsContext, _ size: CGSize, seed: Int, t: Double) {
+    private static func draw(_ ctx: inout GraphicsContext, _ size: CGSize, seed: Int, t: Double, dark: Bool) {
         var g = SeededRandom(seed)
         func u(_ a: Double, _ b: Double) -> Double { a + (b - a) * Double(g.next() >> 11) / 9007199254740992 }
         let c = CGPoint(x: size.width * 0.68, y: size.height * 0.42)
         let reach = hypot(size.width, size.height) * 0.62
-        let line = Color(red: 0.035, green: 0.039, blue: 0.047)
+        let black = Ink.rgb(0x090A0C), white = Ink.rgb(0xFCFCFB)
+        let line = dark ? white : black, blade = dark ? black : white
 
         for i in 0..<6 {
             let a = u(0, 6.283), r1 = reach * u(0.12, 0.34), r2 = r1 * u(0.25, 0.8), rot = u(0, 3.14) + t * 0.05
@@ -45,8 +47,8 @@ struct WireArt: View {
             p.addCurve(to: s, control1: at(len * 0.72, bend - half), control2: at(len * 0.3, bend * 0.5 - half))
             p.closeSubpath()
             let f = u(0, 1)
-            if f < 0.72 { ctx.fill(p, with: .color(Color(red: 0.988, green: 0.988, blue: 0.984))) }
-            else if f < 0.88 { ctx.fill(p, with: .color(Color(red: 0.055, green: 0.31, blue: 0.84))) }
+            if f < 0.72 { ctx.fill(p, with: .color(blade)) }
+            else if f < 0.88 { ctx.fill(p, with: .color(Ink.rgb(0x0E4FD6))) }
             ctx.stroke(p, with: .color(line.opacity(0.85)), lineWidth: 0.7)
         }
     }

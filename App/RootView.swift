@@ -16,6 +16,8 @@ enum AppTab: String, CaseIterable {
 struct RootView: View {
     @State private var tab: AppTab
 
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
+
     init() {
         // "-tab air" opens a given screen; used for automated screenshots.
         let t = UserDefaults.standard.string(forKey: "tab").flatMap(AppTab.init(rawValue:)) ?? .scan
@@ -33,7 +35,7 @@ struct RootView: View {
             TabStrip(tab: $tab)
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        .tint(Ink.cobalt).preferredColorScheme(.light)
+        .tint(Ink.cobalt).preferredColorScheme(appearance.scheme)
     }
 
     @ViewBuilder private func screen(_ t: AppTab) -> some View {
@@ -57,7 +59,7 @@ private struct TabStrip: View {
                         Image(systemName: t.symbol).font(.system(size: 18, weight: .semibold)).frame(height: 22)
                         Text(t.rawValue).font(.smallBold)
                     }
-                    .foregroundStyle(tab == t ? .white : Ink.ink)
+                    .foregroundStyle(tab == t ? Ink.onInk : Ink.ink)
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .background { if tab == t { SlabShape(notch: 10).fill(Ink.ink) } }
                     .contentShape(Rectangle())

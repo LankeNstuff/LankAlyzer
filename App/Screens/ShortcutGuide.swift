@@ -132,7 +132,7 @@ struct GuideStep<Extra: View>: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Text("\(number)").font(.head).foregroundStyle(.white).frame(minWidth: 34, minHeight: 34)
+            Text("\(number)").font(.head).foregroundStyle(Ink.onInk).frame(minWidth: 34, minHeight: 34)
                 .background(SlabShape(notch: 8).fill(Ink.ink)).accessibilityLabel("Step \(number)")
             VStack(alignment: .leading, spacing: 10) {
                 Text(title).font(.head).foregroundStyle(Ink.ink).padding(.top, 6)
