@@ -50,7 +50,7 @@ struct BluetoothFilter: Equatable {
     var kinds: Set<String> = []
 
     private var query: String { search.trimmingCharacters(in: .whitespaces) }
-    var isActive: Bool { !query.isEmpty || !parts.isEmpty }
+    var isActive: Bool { namedOnly || !query.isEmpty || !parts.isEmpty }
 
     static func maker(_ d: BluetoothDevice) -> String { d.advert.maker ?? noMaker }
     static func kind(_ d: BluetoothDevice) -> String { d.advert.kind?.label ?? noKind }
@@ -170,7 +170,7 @@ struct BluetoothFilterSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Clear") { filter = BluetoothFilter() }.disabled(!filter.isActive && !filter.namedOnly)
+                    Button("Clear") { filter = BluetoothFilter() }.disabled(!filter.isActive)
                 }
             }
         }
