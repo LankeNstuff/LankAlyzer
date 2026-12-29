@@ -38,6 +38,8 @@ public enum Classifier {
         if has("ipad", "galaxy-tab") { return .tablet }
         if has("apple-watch", "applewatch", "watch") { return .watch }
         if has("macbook", "imac", "macmini", "mac-mini", "macstudio", "macpro", "desktop-", "laptop", "thinkpad") { return .computer }
+        // Recent Macs are just "Mac15,3", and would otherwise count as a TV because they receive AirPlay.
+        if model?.range(of: "^Mac[0-9]", options: .regularExpression) != nil { return .computer }
         if has("homepod", "sonos", "audioaccessory", "echo", "soundbar") || svc("_sonos._tcp") || ven("sonos", "bose") { return .speaker }
         if has("appletv", "apple-tv", "apple tv", "bravia", "roku", "chromecast", "firetv", "shield") || svc("_androidtvremote2._tcp", "_roku-rcp._tcp", "_amzn-wplay._tcp") { return .tv }
         if has("playstation", "ps4", "ps5", "xbox", "nintendo", "steamdeck") || ven("nintendo", "sony interactive") { return .console }

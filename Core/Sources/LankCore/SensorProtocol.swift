@@ -97,11 +97,19 @@ public enum SensorProtocol {
 public struct AirState: Sendable {
     public private(set) var accessPoints: [MACAddress: AccessPoint] = [:]
     public private(set) var status: (channel: Int, battery: Int?, firmware: String)?
+    /// Anyone can broadcast made-up networks and devices, so both lists are bounded.
+    static let maxAccessPoints = 600, maxClients = 250
     public init() {}
+
+    /// Forgets networks that have not been heard since `date`.
+    public mutating func prune(before date: Date) {
+        accessPoints = accessPoints.filter { $0.value.lastSeen >= date }
+    }
 
     public mutating func apply(_ e: SensorProtocol.Event, at now: Date = .now) {
         switch e {
         case let .accessPoint(b, ssid, ch, band, w, rssi, sec):
+            guard accessPoints[b] != nil || accessPoints.count < Self.maxAccessPoints else { return }
             var ap = accessPoints[b] ?? AccessPoint(bssid: b, ssid: ssid, isHidden: ssid == nil, channel: ch, band: band, widthMHz: w, rssi: rssi, security: sec, firstSeen: now)
             if let s = ssid { ap.ssid = s; ap.isHidden = false }
             ap.channel = ch; ap.band = band; ap.widthMHz = w; ap.rssi = rssi; ap.security = sec; ap.lastSeen = now
@@ -113,6 +121,9 @@ public struct AirState: Sendable {
                 ap.clients[i].frames = (ap.clients[i].frames ?? 0) + frames
                 ap.clients[i].lastSeen = now
             } else {
+                if ap.clients.count >= Self.maxClients, let i = ap.clients.indices.min(by: { ap.clients[$0].lastSeen < ap.clients[$1].lastSeen }) {
+                    ap.clients.remove(at: i)
+                }
                 let v = VendorDB.shared.vendor(for: m)
                 ap.clients.append(NetDevice(id: m.description, mac: m, vendor: v,
                                             kind: Classifier.kind(name: nil, hostname: nil, model: nil, vendor: v, services: [], ports: [], isGateway: false),

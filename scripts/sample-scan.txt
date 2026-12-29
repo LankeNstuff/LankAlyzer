@@ -1,0 +1,6 @@
+SSID, BSS, RSSI, Channel, Time
+"Paper Lantern", "00:04:3C:10:22:01", "-48", "6", "09:35:09"
+"Paper Lantern", "FC:FC:48:7C:7C:7F", "-66", "36", "09:35:13"
+"Kettle Club", "00:81:C4:7C:7C:70", "-59", "11", "09:35:18"
+"Network name unavailable", "00:81:C4:7C:7C:71", "-71", "1", "09:35:22"
+"Upstairs Moss", "00:81:C4:E6:69:12", "-77", "149", "09:35:26"

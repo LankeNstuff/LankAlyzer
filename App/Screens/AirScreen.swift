@@ -170,7 +170,9 @@ struct AirScreen: View {
 
     @ViewBuilder private var results: some View {
         AirSummary(active: isListening && !reduceMotion)
-        if !isListening {
+        if case .imported(let date) = model.airSource {
+            ImportedNote(date: date)
+        } else if !isListening {
             Label("The sensor isn't connected. These are the last results.", systemImage: "antenna.radiowaves.left.and.right.slash")
                 .font(.small).foregroundStyle(Ink.soft)
         }
@@ -224,7 +226,11 @@ private struct AirEmpty: View {
     @ViewBuilder private var note: some View {
         switch model.sensor {
         case .off:
-            EmptyNote(title: "Nearby networks need a sensor", message: explanation) { startButtons(connect: "Connect a sensor") }
+            EmptyNote(title: "Scan with just this iPhone", message: "Lists networks you haven't joined, including hidden ones, using Apple's own scanner. No password needed.") {
+                NavigationLink { NearbyScanGuide() } label: { Text("Show me how") }.buttonStyle(SlabButtonStyle()).padding(.top, 6)
+                PasteScan()
+            }
+            EmptyNote(title: "Go further with a sensor", message: explanation) { startButtons(connect: "Connect a sensor") }
         case .bluetoothUnavailable(let why):
             EmptyNote(title: "Bluetooth isn't available", message: why) { startButtons(connect: "Try again") }
         case .searching:
@@ -239,12 +245,12 @@ private struct AirEmpty: View {
     }
 
     private var explanation: String {
-        "iOS doesn't let apps list nearby networks. A small Wi-Fi sensor can do the listening and send results here over Bluetooth. The software for that sensor hasn't been made yet, so for now the demo shows how this screen will work."
+        "A small Wi-Fi sensor can also show who is connected to each network, and update by itself. The software for that sensor hasn't been made yet, so for now the demo shows how it will work."
     }
 
     private func startButtons(connect: String) -> some View {
         VStack(spacing: 10) {
-            Button(connect) { model.connectSensor() }.buttonStyle(SlabButtonStyle())
+            Button { model.connectSensor() } label: { Text(connect).frame(maxWidth: .infinity) }.buttonStyle(LineButtonStyle())
             Button { model.setDemo(true) } label: { Text("Try the demo").frame(maxWidth: .infinity) }.buttonStyle(LineButtonStyle())
         }
         .padding(.top, 6)
@@ -274,6 +280,24 @@ private struct AirEmpty: View {
 
 // MARK: - Summary and actions
 
+/// Where pasted results came from, with ways to refresh or drop them.
+private struct ImportedNote: View {
+    @Environment(AppModel.self) private var model
+    let date: Date
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("From AirPort Utility, added \(date.formatted(date: .abbreviated, time: .shortened)). It doesn't update by itself.", systemImage: "doc.on.clipboard")
+                .font(.small).foregroundStyle(Ink.soft).fixedSize(horizontal: false, vertical: true)
+            PasteScan()
+            HStack(spacing: 10) {
+                NavigationLink { NearbyScanGuide() } label: { Text("How to scan") }.buttonStyle(LineButtonStyle())
+                Button("Clear") { model.clearImportedAirScan() }.buttonStyle(LineButtonStyle())
+            }
+        }
+        .card()
+    }
+}
+
 private struct AirSummary: View {
     @Environment(AppModel.self) private var model
     let active: Bool
@@ -285,7 +309,9 @@ private struct AirSummary: View {
             HStack(alignment: .top, spacing: 12) {
                 Stat(label: "Networks", value: aps.count.formatted())
                 Stat(label: "Hidden", value: aps.filter(\.isHidden).count.formatted())
-                Stat(label: "Clients", value: aps.reduce(0) { $0 + $1.clients.count }.formatted())
+                if case .imported = model.airSource {} else {
+                    Stat(label: "Clients", value: aps.reduce(0) { $0 + $1.clients.count }.formatted())
+                }
             }
             .padding(16)
         }
@@ -392,11 +418,13 @@ private struct NetworkList: View {
         }
     }
 
+    private var isImported: Bool { if case .imported = model.airSource { return true } else { return false } }
+
     private func rows(_ aps: [AccessPoint]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(aps) { ap in
-                Button { onOpen(ap.bssid) } label: { NetworkRow(ap: ap) }
-                    .buttonStyle(.plain).accessibilityHint("Shows details and clients")
+                Button { onOpen(ap.bssid) } label: { NetworkRow(ap: ap, isImported: isImported) }
+                    .buttonStyle(.plain).accessibilityHint("Shows details")
                 if ap.id != aps.last?.id { Hairline().padding(.horizontal, 16) }
             }
         }
@@ -453,6 +481,8 @@ private struct SearchBox: View {
 
 private struct NetworkRow: View {
     let ap: AccessPoint
+    /// AirPort Utility reports neither security nor clients, so those rows show the maker and signal instead.
+    var isImported = false
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
@@ -461,12 +491,12 @@ private struct NetworkRow: View {
                     if ap.isHidden { Tag("Hidden", filled: false) }
                 }
                 Text("\(ap.band.rawValue), channel \(ap.channel)").font(.small).foregroundStyle(Ink.soft)
-                SecurityLabel(ap: ap)
+                if isImported { Text(ap.vendor ?? "Unknown maker").font(.small).foregroundStyle(Ink.soft) } else { SecurityLabel(ap: ap) }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 7) {
                 SignalBars(rssi: ap.rssi)
-                Text(AirText.count(ap.clients.count, "client")).font(.small).foregroundStyle(Ink.ink).monospacedDigit()
+                Text(isImported ? "\(ap.rssi) dBm" : AirText.count(ap.clients.count, "client")).font(.small).foregroundStyle(Ink.ink).monospacedDigit()
             }
             Image(systemName: "chevron.right").font(.smallBold).foregroundStyle(Ink.soft).accessibilityHidden(true)
         }

@@ -77,7 +77,7 @@ private struct SensorSection: View {
             state
             facts
             button
-            Words("Optional. A small Wi-Fi sensor is the only way to list nearby networks and their clients. Its software hasn't been made yet, so there is nothing to connect for now. Everything on the scan and live screens works without it.")
+            Words("Optional. A small Wi-Fi sensor is the only way to see who is connected to networks you haven't joined. Its software hasn't been made yet, so there is nothing to connect for now. Everything on the scan and live screens works without it.")
         }
     }
 
@@ -162,11 +162,12 @@ private struct DemoSection: View {
 
 private struct VisibilitySection: View {
     private enum Reach {
-        case works, shortcuts, sensor, never
+        case works, shortcuts, airport, sensor, never
         var words: String {
             switch self {
             case .works: return "Works"
             case .shortcuts: return "Through Shortcuts"
+            case .airport: return "Through AirPort Utility"
             case .sensor: return "Needs a sensor"
             case .never: return "Hidden by iOS"
             }
@@ -175,6 +176,7 @@ private struct VisibilitySection: View {
             switch self {
             case .works: return "checkmark"
             case .shortcuts: return "square.stack.3d.up"
+            case .airport: return "doc.on.clipboard"
             case .sensor: return "antenna.radiowaves.left.and.right"
             case .never: return "xmark"
             }
@@ -184,8 +186,8 @@ private struct VisibilitySection: View {
     private let rows: [(String, Reach)] = [
         ("Devices on your network", .works),
         ("Your network's name, signal and channel", .shortcuts),
-        ("Nearby networks", .sensor),
-        ("Hidden networks", .sensor),
+        ("Nearby networks", .airport),
+        ("Hidden networks", .airport),
         ("Clients of other networks", .sensor),
         ("Hardware addresses of devices on your network", .never),
     ]

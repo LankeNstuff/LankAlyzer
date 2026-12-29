@@ -126,7 +126,7 @@ struct ShortcutGuide: View {
     }
 }
 
-private struct GuideStep<Extra: View>: View {
+struct GuideStep<Extra: View>: View {
     let number: Int, title: String, text: String
     @ViewBuilder var extra: Extra
 

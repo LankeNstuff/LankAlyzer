@@ -39,6 +39,9 @@ struct NetworkDetail: View {
 
     private var live: AccessPoint? { model.accessPoints.first { $0.bssid == bssid } }
 
+    /// Pasted from AirPort Utility, which reports neither security, width nor clients.
+    private var isImported: Bool { if case .imported = model.airSource { return true } else { return false } }
+
     private func listen(to ap: AccessPoint) {
         if model.focusedBSSID != ap.bssid { model.focus(on: ap) }
     }
@@ -46,9 +49,11 @@ struct NetworkDetail: View {
     @ViewBuilder private func details(_ ap: AccessPoint) -> some View {
         SkyBanner(seed: seed, active: live != nil && !reduceMotion, minHeight: 190) { banner(ap) }
         status
-        NetworkFacts(ap: ap)
-        if ap.isHidden { hiddenNote(ap) }
-        ClientList(clients: ap.clients) { openClient = $0 }
+        TwinNote(twins: NameTwins.find(for: ap, in: model.accessPoints))
+        NetworkFacts(ap: ap, isImported: isImported)
+        if ap.isHidden && !isImported { hiddenNote(ap) }
+        if !isImported { ClientList(clients: ap.clients) { openClient = $0 } }
+        if ap.bssid != (model.currentReading?.bssid ?? model.link?.systemBSSID) { AccessCard(ap: ap, hasSensor: !isImported) }
     }
 
     private func banner(_ ap: AccessPoint) -> some View {
@@ -86,6 +91,7 @@ struct NetworkDetail: View {
 
 private struct NetworkFacts: View {
     let ap: AccessPoint
+    var isImported = false
     @State private var copies = 0
     @State private var copied = false
 
@@ -96,8 +102,10 @@ private struct NetworkFacts: View {
             FactRow("Maker", ap.vendor ?? (ap.bssid.isRandomized ? "Not listed for this address" : "Unknown"))
             FactRow("Band", ap.band.rawValue)
             FactRow("Channel", "\(ap.channel)")
-            FactRow("Channel width", "\(ap.widthMHz) MHz")
-            securityRow
+            if !isImported {
+                FactRow("Channel width", "\(ap.widthMHz) MHz")
+                securityRow
+            }
             signalRow
             FactRow("First seen", time(ap.firstSeen))
             FactRow("Last seen", time(ap.lastSeen), last: true)

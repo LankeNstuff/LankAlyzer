@@ -24,7 +24,10 @@ public struct KnownDevices: Codable, Sendable, Equatable {
             let bareKey = d.ip.map { "ip:\($0)" }
             let wasNameless = bareKey.map { known?[$0] != nil } ?? false
             d.isNew = known != nil && !d.isSelf && !d.isGateway && !wasNameless && !keys.contains { known![$0] != nil }
-            for k in keys where next[k] == nil { next[k] = date }
+            // The oldest sighting under any of its keys, so a device keeps its age when it gains a name.
+            let since = (keys + [bareKey].compactMap { $0 }).compactMap { known?[$0] }.min() ?? min(d.firstSeen, date)
+            d.firstSeen = min(d.firstSeen, since)
+            for k in keys where next[k] == nil { next[k] = since }
             if let b = bareKey, !keys.contains(b) { next[b] = nil }
             return d
         }

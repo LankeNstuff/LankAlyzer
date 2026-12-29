@@ -16,3 +16,4 @@ shoot() { # name, launch arguments…
 }
 for t in scan air live log setup; do shoot "demo-$t" -demo -tab "$t"; done
 for t in scan air live log; do shoot "real-$t" -tab "$t"; done
+shoot import-air -tab air -import "$(cat "$(dirname "$0")/sample-scan.txt")"
