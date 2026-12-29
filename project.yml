@@ -1,0 +1,90 @@
+name: LankAlyzer
+options:
+  bundleIdPrefix: com.lankenstuff
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+packages:
+  LankCore:
+    path: Core
+targets:
+  LankAlyzer:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: LankCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lankenstuff.lankalyzer
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: LankAlyzer
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIUserInterfaceStyle: Light
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        CADisableMinimumFrameDurationOnPhone: true
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: LankAlyzer looks for devices on the Wi-Fi network you have joined. Results stay on this iPhone.
+        NSBluetoothAlwaysUsageDescription: LankAlyzer uses Bluetooth to receive scan results from your own passive Wi-Fi sensor.
+        NSLocationWhenInUseUsageDescription: iOS requires location permission before an app may read the name of the Wi-Fi network you have joined. Your location is never stored.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.lankenstuff.lankalyzer
+            CFBundleURLSchemes: [lankalyzer]
+        LSApplicationQueriesSchemes: [shortcuts]
+        NSBonjourServices:
+          - _airplay._tcp
+          - _raop._tcp
+          - _companion-link._tcp
+          - _apple-mobdev2._tcp
+          - _device-info._tcp
+          - _homekit._tcp
+          - _hap._tcp
+          - _hap._udp
+          - _matter._tcp
+          - _matterc._udp
+          - _meshcop._udp
+          - _googlecast._tcp
+          - _androidtvremote2._tcp
+          - _spotify-connect._tcp
+          - _sonos._tcp
+          - _amzn-wplay._tcp
+          - _hue._tcp
+          - _ipp._tcp
+          - _ipps._tcp
+          - _printer._tcp
+          - _pdl-datastream._tcp
+          - _scanner._tcp
+          - _uscan._tcp
+          - _smb._tcp
+          - _afpovertcp._tcp
+          - _nfs._tcp
+          - _adisk._tcp
+          - _ssh._tcp
+          - _sftp-ssh._tcp
+          - _rfb._tcp
+          - _http._tcp
+          - _https._tcp
+          - _workstation._tcp
+          - _home-assistant._tcp
+          - _esphomelib._tcp
+          - _shelly._tcp
+          - _mqtt._tcp
+          - _plexmediasvr._tcp
+          - _roku-rcp._tcp
+          - _nvstream._tcp
+          - _axis-video._tcp
+          - _rtsp._tcp
