@@ -29,6 +29,9 @@ struct BluetoothPane: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var open: BluetoothDevice?
+    // Kept here so they survive Stop and Start.
+    @State private var filter = BluetoothFilter()
+    @State private var sort = BluetoothSort.signal
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -41,7 +44,7 @@ struct BluetoothPane: View {
                         EmptyNote(title: "Listening", message: "Devices appear here as they are heard.") { ProgressView().accessibilityLabel("Working") }
                     }
                 } else {
-                    BluetoothList(devices: model.devices, isPaused: model.isPaused) { open = $0 }
+                    BluetoothList(devices: model.devices, isPaused: model.isPaused, filter: $filter, sort: $sort) { open = $0 }
                 }
             } else {
                 SkyBanner(seed: 27, active: model.state == .starting && !reduceMotion, minHeight: 210) { EmptyView() }
@@ -90,7 +93,7 @@ struct BluetoothStateNote: View {
     var body: some View {
         switch state {
         case .off:
-            EmptyNote(title: "Bluetooth devices nearby", message: "Lists Bluetooth devices nearby. Nothing is joined or connected to. Many don't share a name, and iOS replaces their addresses with made-up ones.") {
+            EmptyNote(title: "Bluetooth devices nearby", message: "Lists Bluetooth devices nearby. Nothing is connected to unless you choose it. Many don't share a name, and iOS replaces their addresses with made-up ones.") {
                 Button("Start") { BluetoothModel.shared.start() }.buttonStyle(SlabButtonStyle()).padding(.top, 6)
             }
         case .starting:
@@ -133,36 +136,6 @@ private struct BluetoothSummary: View {
 
 // MARK: - List
 
-private enum BluetoothSort: String, CaseIterable, Identifiable {
-    case signal = "Signal", name = "Name"
-    var id: String { rawValue }
-
-    func precedes(_ a: BluetoothDevice, _ b: BluetoothDevice, levels: [UUID: Int]) -> Bool {
-        let la = levels[a.id] ?? a.rssi, lb = levels[b.id] ?? b.rssi
-        if self == .name {
-            // Devices without a name go last.
-            if (a.name == nil) != (b.name == nil) { return a.name != nil }
-            let order = a.displayName.localizedStandardCompare(b.displayName)
-            if order != .orderedSame { return order == .orderedAscending }
-        }
-        return la != lb ? la > lb : a.id.uuidString < b.id.uuidString
-    }
-}
-
-private struct BluetoothFilter: Equatable {
-    var namedOnly = false
-    var search = ""
-
-    private var query: String { search.trimmingCharacters(in: .whitespaces) }
-    var isActive: Bool { namedOnly || !query.isEmpty }
-
-    func includes(_ d: BluetoothDevice) -> Bool {
-        if namedOnly && d.name == nil { return false }
-        let q = query
-        return q.isEmpty || d.displayName.localizedStandardContains(q) || d.summary.localizedStandardContains(q)
-    }
-}
-
 /// Knows when a finger is likely on the list. Not observed, so noting a touch never redraws anything.
 @MainActor private final class TouchWatch {
     var pressed = false
@@ -173,11 +146,12 @@ private struct BluetoothFilter: Equatable {
 private struct BluetoothList: View {
     let devices: [BluetoothDevice]
     let isPaused: Bool
+    @Binding var filter: BluetoothFilter
+    @Binding var sort: BluetoothSort
     let onOpen: (BluetoothDevice) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var filter = BluetoothFilter()
-    @State private var sort = BluetoothSort.signal
+    @State private var choosing = false
     @State private var memory = SignalMemory<UUID>()
     /// Rows as last settled. A device that has since left keeps its place until the next re-sort.
     @State private var settled: [BluetoothDevice] = []
@@ -192,6 +166,7 @@ private struct BluetoothList: View {
         VStack(alignment: .leading, spacing: 12) {
             BluetoothSearch(text: $filter.search)
             controls
+            if !filter.parts.isEmpty { chips }
             SectionTitle(isPaused ? "Devices, paused" : "Devices", trailing: filter.isActive ? "\(shown.count.formatted()) of \(devices.count.formatted())" : nil)
             if shown.isEmpty { nothing } else { rows(shown) }
         }
@@ -203,6 +178,9 @@ private struct BluetoothList: View {
         .onChange(of: isPaused, initial: true) { _, now in isHeld = now }
         .onChange(of: sort) { settle(devices, exact: true) }
         .onChange(of: filter) { settle(devices, exact: true) }
+        .sheet(isPresented: $choosing) {
+            BluetoothFilterSheet(devices: devices, count: shown.count, filter: $filter, sort: $sort)
+        }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(4))
@@ -213,21 +191,36 @@ private struct BluetoothList: View {
 
     private var controls: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { sortMenu; namedToggle; Spacer(minLength: 0) }
-            VStack(alignment: .leading, spacing: 10) { sortMenu; namedToggle }
+            HStack(spacing: 10) { filterButton; namedToggle; Spacer(minLength: 0) }
+            VStack(alignment: .leading, spacing: 10) { filterButton; namedToggle }
         }
     }
 
-    private var sortMenu: some View {
-        Menu {
-            Picker("Sort by", selection: $sort) {
-                ForEach(BluetoothSort.allCases) { Text($0.rawValue).tag($0) }
-            }
-        } label: {
-            Label("Sort by \(sort.rawValue.lowercased())", systemImage: "arrow.up.arrow.down").lineLimit(1)
+    /// A sheet, because an open menu would be redrawn each time the list changes.
+    private var filterButton: some View {
+        Button { choosing = true } label: {
+            Label("Filter and sort", systemImage: "line.3.horizontal.decrease").lineLimit(1)
                 .font(.bodyBold).foregroundStyle(Ink.ink).padding(.horizontal, 14).frame(minHeight: 46)
                 .background(Ink.sheet).overlay(CornerFrame()).contentShape(Rectangle())
         }
+        .buttonStyle(.plain).accessibilityValue("Sorted by \(sort.rawValue.lowercased())")
+    }
+
+    /// What is narrowing the list right now. Tapping one removes it.
+    private var chips: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(filter.parts) { part in
+                    Button { filter = part.without } label: {
+                        HStack(spacing: 6) { Text(part.label).lineLimit(1); Image(systemName: "xmark").font(.smallBold) }
+                            .font(.smallBold).foregroundStyle(Ink.onInk).padding(.horizontal, 12).frame(minHeight: 44)
+                            .background(Ink.ink).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Remove filter: \(part.label)")
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
     }
 
     private var namedToggle: some View {
@@ -261,13 +254,13 @@ private struct BluetoothList: View {
     private var visible: [BluetoothDevice] {
         let byID = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let placed = Set(settled.map(\.id))
-        return settled.map { byID[$0.id] ?? $0 } + devices.filter { !placed.contains($0.id) && filter.includes($0) }
+        return settled.map { byID[$0.id] ?? $0 } + devices.filter { !placed.contains($0.id) && filter.includes($0, rssi: memory.levels[$0.id] ?? $0.rssi) }
     }
 
     private func settle(_ now: [BluetoothDevice], exact: Bool) {
         memory.update(now.map { (id: $0.id, rssi: $0.rssi) }, exact: exact)
         let levels = memory.levels, key = sort, wanted = filter
-        let next = now.filter(wanted.includes).sorted { key.precedes($0, $1, levels: levels) }
+        let next = now.filter { wanted.includes($0, rssi: levels[$0.id] ?? $0.rssi) }.sorted { key.precedes($0, $1, levels: levels) }
         let moved = next.map(\.id) != settled.map(\.id)
         withAnimation(moved && !reduceMotion ? .easeInOut(duration: 0.25) : nil) { settled = next }
     }

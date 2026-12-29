@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import LankCore
 
-/// Helps to find one Bluetooth device by its signal. Only listens, never connects.
+/// Helps to find one Bluetooth device by its signal, and lists what else can be done with it.
 struct BluetoothDetail: View {
     /// As it was when the row was tapped. Newer data comes from the model.
     let device: BluetoothDevice
@@ -15,7 +15,12 @@ struct BluetoothDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if model.state == .scanning { finder } else { BluetoothStateNote(state: model.state) }
+                if model.state == .scanning {
+                    finder
+                    BluetoothActions(device: current)
+                } else {
+                    BluetoothStateNote(state: model.state)
+                }
                 BluetoothFacts(device: current)
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 32)
@@ -33,7 +38,11 @@ struct BluetoothDetail: View {
             model.hide("finder")
             model.unfollow(device.id)
         }
-        .onChange(of: scenePhase) { _, phase in model.setSceneActive(phase == .active) }
+        .onChange(of: scenePhase) { _, phase in
+            model.setSceneActive(phase == .active)
+            // Not on .inactive, which is also what an iOS pairing question causes.
+            if phase == .background { model.disconnect("Disconnected because you left the app.") }
+        }
         .onChange(of: word) { _, now in UIAccessibility.post(notification: .announcement, argument: now.rawValue) }
         .task(id: isTicking) { await tick() }
     }

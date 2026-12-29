@@ -74,7 +74,8 @@ public struct BluetoothAdvert: Hashable, Sendable {
         }
         isBeacon = isBeacon || newer.isBeacon
         if !Set(newer.services).isSubset(of: services) { services = Self.limited(Set(services).union(newer.services)) }
-        isConnectable = newer.isConnectable ?? isConnectable
+        // Many devices alternate between messages that do and don't take connections.
+        isConnectable = isConnectable == true ? true : newer.isConnectable ?? isConnectable
         txPower = newer.txPower ?? txPower
     }
 

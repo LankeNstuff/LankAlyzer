@@ -23,7 +23,26 @@ enum BluetoothState: Equatable {
     case off, starting, unauthorised, poweredOff, unsupported, scanning
 }
 
-/// Lists Bluetooth devices nearby by listening to what they broadcast. Never connects to any of them, and stores nothing.
+/// A connection the person asked for, and what the device answered.
+struct BluetoothVisit: Equatable {
+    enum Stage: Equatable {
+        case connecting, reading, open
+        /// Over, with the reason in words.
+        case ended(String)
+    }
+    let id: UUID
+    var stage = Stage.connecting
+    var details: [BluetoothService.Line] = []
+    var offers: [String] = []
+    var otherOffers = 0
+    var canRing = false
+    var isRinging = false
+
+    var isLive: Bool { if case .ended = stage { return false } else { return true } }
+}
+
+/// Lists Bluetooth devices nearby by listening to what they broadcast. Connects only to a device the person picks
+/// and confirms, one at a time, and stores nothing.
 @MainActor @Observable
 final class BluetoothModel {
     static let shared = BluetoothModel()
@@ -36,6 +55,7 @@ final class BluetoothModel {
     /// The device open in the finder. Kept on its last known data when it goes quiet.
     private(set) var followed: BluetoothDevice?
     private(set) var follower: SignalFollower?
+    private(set) var visit: BluetoothVisit?
 
     private static let limit = 500
     private static let forgetAfter: TimeInterval = 60
@@ -47,6 +67,8 @@ final class BluetoothModel {
     @ObservationIgnored private var heard: [UUID: BluetoothDevice] = [:]
     @ObservationIgnored private var followedID: UUID?
     @ObservationIgnored private var ticker: Task<Void, Never>?
+    @ObservationIgnored private var visitTimer: Task<Void, Never>?
+    @ObservationIgnored private var ringTimer: Task<Void, Never>?
     @ObservationIgnored private var listeningSince = Date.distantPast
 
     /// The first call makes iOS ask for Bluetooth access.
@@ -60,6 +82,9 @@ final class BluetoothModel {
             }
             e.onHeard = { [weak self] sighting in
                 MainActor.assumeIsolated { self?.take(sighting) }
+            }
+            e.onLink = { [weak self] id, event in
+                MainActor.assumeIsolated { self?.handle(event, from: id) }
             }
             ear = e
             e.open()
@@ -106,9 +131,98 @@ final class BluetoothModel {
 
     func unfollow(_ id: UUID) {
         guard followedID == id else { return }
+        disconnect("")
+        visit = nil
         followedID = nil
         followed = nil
         follower = nil
+    }
+
+    // MARK: Connecting
+
+    /// Only after the person has confirmed it. Reads a few public details, then stays connected until they leave.
+    func connect(_ id: UUID) {
+        guard state == .scanning, followedID == id, visit?.isLive != true else { return }
+        guard let ear, ear.connect(id) else {
+            visit = BluetoothVisit(id: id, stage: .ended("iOS no longer knows this device. Go back and wait for it to appear again."))
+            return
+        }
+        visit = BluetoothVisit(id: id)
+        visitTimer?.cancel()
+        visitTimer = Task { [weak self] in
+            var seconds = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, let stage = self.visit?.stage else { return }
+                seconds += 1
+                switch stage {
+                case .connecting:
+                    if seconds >= 12 { self.disconnect("It didn't answer. It may be busy, out of range or only talk to devices it knows.") }
+                case .reading, .open:
+                    // Some devices stop broadcasting while connected, so the finder asks for the signal instead.
+                    self.ear?.askSignal()
+                    if stage == .reading, seconds >= 25 { self.visit?.stage = .open }
+                case .ended: return
+                }
+            }
+        }
+    }
+
+    /// Ends the connection, if there is one, and says why.
+    func disconnect(_ reason: String) {
+        guard visit?.isLive == true else { return }
+        ringTimer?.cancel()
+        ear?.disconnect(quietFirst: visit?.isRinging == true)
+        end(reason)
+    }
+
+    private func end(_ reason: String) {
+        visitTimer?.cancel()
+        ringTimer?.cancel()
+        visit?.isRinging = false
+        visit?.stage = .ended(reason)
+    }
+
+    /// Asks the device to beep or flash. Stops by itself after 15 seconds.
+    func ring(_ on: Bool) {
+        guard visit?.isLive == true, visit?.canRing == true else { return }
+        ringTimer?.cancel()
+        ear?.ring(on)
+        visit?.isRinging = on
+        guard on else { return }
+        ringTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            if !Task.isCancelled { self?.ring(false) }
+        }
+    }
+
+    private func handle(_ event: BluetoothEar.LinkEvent, from id: UUID) {
+        guard visit?.id == id, visit?.isLive == true else { return }
+        switch event {
+        case .connected: visit?.stage = .reading
+        case .failed: end("The device refused the connection.")
+        case .dropped: end("The device ended the connection.")
+        case .offers(let uuids):
+            let all = BluetoothService.describe(uuids)
+            visit?.offers = all.names
+            visit?.otherOffers = all.other
+        case .canRing: visit?.canRing = true
+        case .line(let line):
+            if let i = visit?.details.firstIndex(where: { $0.label == line.label }) {
+                // Earbuds report one battery each.
+                if let old = visit?.details[i].value, old != line.value, old.count < 40 { visit?.details[i].value = old + ", " + line.value }
+            } else {
+                visit?.details.append(line)
+            }
+        case .done: if visit?.stage == .reading { visit?.stage = .open }
+        case .name(let name):
+            guard let name = BluetoothAdvert.cleanName(name) else { return }
+            heard[id]?.knownName = name
+            if followed?.id == id { followed?.knownName = name }
+        case .signal(let rssi):
+            if heard[id] == nil, let f = followed, f.id == id { heard[id] = f }
+            take(.init(id: id, knownName: nil, advert: BluetoothAdvert(), rssi: rssi))
+        }
     }
 
     // MARK: Listening
@@ -116,6 +230,7 @@ final class BluetoothModel {
     private func refresh() {
         let next = currentState
         if state != next { state = next }
+        if next != .scanning { disconnect("Bluetooth stopped.") }
         let listen = next == .scanning && sceneActive && (isPaused ? viewers.contains("finder") : !viewers.isEmpty)
         if listen, ticker == nil {
             ear?.listen()
@@ -196,7 +311,10 @@ final class BluetoothModel {
 }
 
 /// Talks to CoreBluetooth for `BluetoothModel`. Creating the manager is what makes iOS ask for access. Main thread only.
-private final class BluetoothEar: NSObject, CBCentralManagerDelegate {
+private final class BluetoothEar: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    enum LinkEvent {
+        case connected, failed, dropped, offers([String]), canRing, line(BluetoothService.Line), done, name(String), signal(Int)
+    }
     struct Sighting {
         let id: UUID
         let knownName: String?
@@ -206,7 +324,13 @@ private final class BluetoothEar: NSObject, CBCentralManagerDelegate {
 
     var onState: (() -> Void)?
     var onHeard: ((Sighting) -> Void)?
+    var onLink: ((UUID, LinkEvent) -> Void)?
     private var central: CBCentralManager?
+    /// The one device connected to, or being connected to.
+    private var peer: CBPeripheral?
+    private var bell: CBCharacteristic?
+    private var unanswered = 0
+    private var readsLeft = 0
 
     var power: CBManagerState { central?.state ?? .unknown }
 
@@ -225,6 +349,120 @@ private final class BluetoothEar: NSObject, CBCentralManagerDelegate {
         guard let c = central, c.state == .poweredOn else { return }
         c.stopScan()
     }
+
+    // MARK: One connection
+
+    func connect(_ id: UUID) -> Bool {
+        guard let c = central, c.state == .poweredOn, let p = c.retrievePeripherals(withIdentifiers: [id]).first else { return false }
+        if let old = peer, old !== p { c.cancelPeripheralConnection(old) }
+        peer = p
+        bell = nil
+        unanswered = 0
+        readsLeft = 24
+        p.delegate = self
+        c.connect(p, options: nil)
+        return true
+    }
+
+    func disconnect(quietFirst: Bool) {
+        guard let p = peer else { return }
+        if quietFirst { ring(false) }
+        peer = nil
+        bell = nil
+        guard let c = central, c.state == .poweredOn else { return }
+        guard quietFirst else { c.cancelPeripheralConnection(p); return }
+        // Give the last message a moment to get there.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            if self?.peer !== p, c.state == .poweredOn { c.cancelPeripheralConnection(p) }
+        }
+    }
+
+    func askSignal() {
+        if let p = peer, p.state == .connected { p.readRSSI() }
+    }
+
+    func ring(_ on: Bool) {
+        guard let p = peer, let bell, p.state == .connected else { return }
+        p.writeValue(Data([on ? 2 : 0]), for: bell, type: bell.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse)
+    }
+
+    private func tell(_ p: CBPeripheral, _ event: LinkEvent) {
+        if p === peer { onLink?(p.identifier, event) }
+    }
+
+    private func answered(_ p: CBPeripheral) {
+        guard p === peer else { return }
+        unanswered -= 1
+        if unanswered == 0 { tell(p, .done) }
+    }
+
+    func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
+        guard p === peer else { return }
+        tell(p, .connected)
+        if let name = p.name { tell(p, .name(name)) }
+        p.discoverServices(nil)
+    }
+
+    func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        tell(p, .failed)
+        if p === peer { peer = nil }
+    }
+
+    func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        tell(p, .dropped)
+        if p === peer { peer = nil; bell = nil }
+    }
+
+    func peripheralDidUpdateName(_ p: CBPeripheral) {
+        if let name = p.name { tell(p, .name(name)) }
+    }
+
+    func peripheral(_ p: CBPeripheral, didReadRSSI rssi: NSNumber, error: Error?) {
+        if error == nil { tell(p, .signal(rssi.intValue)) }
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        guard p === peer else { return }
+        let services = Array((p.services ?? []).prefix(64))
+        tell(p, .offers(services.map(\.uuid.uuidString)))
+        var asks: [(CBService, [CBUUID])] = []
+        for s in services {
+            guard let id = BluetoothService.shortID(s.uuid.uuidString) else { continue }
+            let wanted = id == BluetoothService.alert ? [BluetoothService.alertLevel] : BluetoothService.reads[id] ?? []
+            if !wanted.isEmpty { asks.append((s, wanted.map { CBUUID(string: String(format: "%04X", Int($0))) })) }
+        }
+        guard !asks.isEmpty else { tell(p, .done); return }
+        unanswered = asks.count
+        for (service, wanted) in asks { p.discoverCharacteristics(wanted, for: service) }
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard p === peer else { return }
+        for ch in service.characteristics ?? [] {
+            let id = BluetoothService.shortID(ch.uuid.uuidString)
+            if id == BluetoothService.alertLevel, BluetoothService.shortID(service.uuid.uuidString) == BluetoothService.alert {
+                if bell == nil, ch.properties.contains(.writeWithoutResponse) || ch.properties.contains(.write) {
+                    bell = ch
+                    tell(p, .canRing)
+                }
+            } else if ch.properties.contains(.read), readsLeft > 0 {
+                readsLeft -= 1
+                unanswered += 1
+                p.readValue(for: ch)
+            }
+        }
+        answered(p)
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
+        guard p === peer else { return }
+        if error == nil, let data = ch.value, let id = BluetoothService.shortID(ch.uuid.uuidString), let line = BluetoothService.line(id, data) {
+            tell(p, .line(line))
+        }
+        answered(p)
+    }
+
+    // MARK: Listening
 
     func centralManagerDidUpdateState(_ c: CBCentralManager) { onState?() }
 
