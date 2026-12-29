@@ -85,6 +85,15 @@ final class AppModel {
     // History
     private(set) var history: [ScanRecord] = []         // newest first, capped at 200, persisted
 
+    // Names the person gave to devices. See `label(for:)`.
+    private var labels = DeviceBook()                   // persisted
+    /// Exist in memory only, and vanish when the demo ends.
+    private var demoLabels = DeviceBook()
+    /// Key of the joined network in `labels`. Kept, because working it out for every row of a list would be slow.
+    private var labelNetwork: String?
+    /// The last scan heard another place that uses the same addresses, so an address says nothing about a device here.
+    private var isElsewhere = false
+
     // Alerts
     var alertsEnabled: Bool = Preferences.alerts {      // persisted; asks for permission when switched on
         didSet {
@@ -159,6 +168,7 @@ final class AppModel {
         loading = Task {
             let saved = await store.load()
             known = saved.known
+            labels = saved.labels
             networks = saved.networks
             let fresh = saved.readings.filter { Date().timeIntervalSince($0.date) < 24 * 3600 }
             let arrived = !allReadings.isEmpty
@@ -196,7 +206,7 @@ final class AppModel {
         let gainedRouter = old?.gateway == nil && new?.gateway != nil
         let moved = old?.ip != new?.ip || old?.prefix != new?.prefix || (old?.gateway != new?.gateway && !gainedRouter)
         refreshReadings()
-        if moved { localNetworkAccess = .unknown; inspectWork?.cancel() }
+        if moved { localNetworkAccess = .unknown; isElsewhere = false; inspectWork?.cancel() }
         guard moved else {
             if gainedRouter, scan == nil, lastScan == nil { showLastScan() }
             return
@@ -229,6 +239,10 @@ final class AppModel {
         if networks.ssids[address] == nil {
             // The network was only known by its addresses until now. Keep what was learned about it.
             let named = NetworkIdentity.key(ssid: ssid, subnet: nil, gateway: nil)
+            if labels.hasLabels(networkKey: address) {
+                labels.move(from: address, to: named)
+                saveLabels()
+            }
             if known.knows(networkKey: address), !known.knows(networkKey: named) {
                 known.move(from: address, to: named)
                 if networks.activelyScanned.remove(address) != nil { networks.activelyScanned.insert(named) }
@@ -242,6 +256,7 @@ final class AppModel {
         }
         networks.ssids[address] = ssid
         saveNetworks()
+        updateLabelNetwork()
     }
 
     private func saveNetworks() { if isLoaded { store.save(networks) } }
@@ -318,6 +333,8 @@ final class AppModel {
         // A scan that heard nothing must not become the list later scans are compared with, and neither must another
         // place that happens to use the same addresses.
         let isComparable = session.heardAnything && (isNamed || !known.looksLikeAnotherPlace(session.devices, networkKey: key))
+        isElsewhere = session.heardAnything && !isComparable
+        updateLabelNetwork()
         var found = isComparable ? known.reconcile(session.devices, networkKey: key, at: now) : session.devices
         if isComparable, session.mode == .active, !networks.activelyScanned.contains(key) {
             // The first active scan also turns up devices that earlier passive scans could not have noticed.
@@ -325,13 +342,18 @@ final class AppModel {
             networks.activelyScanned.insert(key)
             saveNetworks()
         }
+        if isComparable, labels.hasLabels(networkKey: key) {
+            labels.learn(found, networkKey: key)
+            saveLabels()
+            for i in found.indices where found[i].isNew && labels.label(for: found[i], networkKey: key)?.isTrusted == true { found[i].isNew = false }
+        }
         store.save(known)
         devices = found
         let record = ScanRecord(date: began, durationSeconds: now.timeIntervalSince(began), mode: session.mode, networkKey: key,
                                 networkName: networkName, subnet: session.link.subnet.description, reading: currentReading, devices: found)
         lastScan = record
         add(record)
-        if alertsEnabled { notifier.announce(found.filter(\.isNew), on: networkName) }
+        if alertsEnabled { notifier.announce(found.filter(\.isNew).map { $0.labelled(label(for: $0)) }, on: networkName) }
     }
 
     /// Active: contacts one device again to check ports and latency.
@@ -379,6 +401,7 @@ final class AppModel {
                                    ports: d.openPorts, isGateway: d.isGateway)
         if kind != .unknown { d.kind = kind }
         devices[i] = d
+        learnLabel(of: d)
         guard var r = lastScan, let j = r.devices.firstIndex(where: { $0.id == d.id }) else { return }
         r.devices[j] = d
         lastScan = r
@@ -618,7 +641,75 @@ final class AppModel {
         let ssid = realLink?.systemSSID ?? mine.last { $0.ssid != nil }?.ssid
         let joined = mine.filter { $0.ssid == nil || $0.ssid == ssid }
         if joined != readings { readings = joined }
+        updateLabelNetwork()
     }
+
+    // MARK: Device names
+
+    /// What the person wrote about a device found on the joined network or heard by the sensor.
+    func label(for d: NetDevice) -> DeviceLabel? {
+        guard let key = labelKey(for: d) else { return nil }
+        return isDemo ? demoLabels.label(for: d, networkKey: key) : labels.label(for: d, networkKey: key, byAddress: !isElsewhere)
+    }
+
+    /// The same for a device in a saved scan.
+    func label(for d: NetDevice, in networkKey: String, isDemo: Bool) -> DeviceLabel? {
+        isDemo ? demoLabels.label(for: d, networkKey: networkKey) : labels.label(for: d, networkKey: currentKey(networkKey))
+    }
+
+    /// Learning a network's name moves its labels, but an older scan or an open editor may still have the key from before.
+    private func currentKey(_ key: String) -> String {
+        networks.ssids[key].map { NetworkIdentity.key(ssid: $0, subnet: nil, gateway: nil) } ?? key
+    }
+
+    /// A saved scan with today's nicknames, for showing and exporting. Never store it.
+    func labelled(_ record: ScanRecord) -> ScanRecord {
+        record.labelled { label(for: $0, in: record.networkKey, isDemo: record.isDemo) }
+    }
+
+    /// False for this iPhone, and where nothing would find the device again.
+    func canLabel(_ d: NetDevice) -> Bool {
+        guard !d.isSelf, labelKey(for: d) != nil else { return false }
+        return DeviceBook.hold(on: d) != .addressOnly || (d.ip != nil && !isElsewhere)
+    }
+
+    /// Where the label of a device is kept. An editor holds on to this, in case Wi-Fi drops before the person has finished.
+    func labelKey(for d: NetDevice) -> String? {
+        let joined = isDemo ? "demo" : labelNetwork
+        if d.ip != nil { return joined }
+        guard d.mac != nil else { return nil }
+        // The sensor also hears devices of the joined network, which may have a name there.
+        let book = isDemo ? demoLabels : labels
+        if let joined, book.label(for: d, networkKey: DeviceBook.airKey) == nil, book.label(for: d, networkKey: joined) != nil { return joined }
+        return DeviceBook.airKey
+    }
+
+    /// A blank label removes the old one. `key` is an earlier answer of `labelKey(for:)`.
+    func setLabel(_ label: DeviceLabel, for d: NetDevice, key: String? = nil) {
+        guard let key = key ?? labelKey(for: d) else { return }
+        if isDemo { demoLabels.setLabel(label, for: d, networkKey: key); return }
+        labels.setLabel(label, for: d, networkKey: currentKey(key), byAddress: !isElsewhere)
+        saveLabels()
+    }
+
+    func removeLabel(for d: NetDevice, key: String? = nil) { setLabel(DeviceLabel(), for: d, key: key) }
+
+    private func learnLabel(of d: NetDevice) {
+        if isDemo {
+            demoLabels.learn([d], networkKey: "demo")
+        } else if !isElsewhere, let key = labelNetwork, labels.hasLabels(networkKey: key) {
+            labels.learn([d], networkKey: key)
+            saveLabels()
+        }
+    }
+
+    private func updateLabelNetwork() {
+        guard !isDemo else { return }
+        let key = realLink.map { networkKey($0) }
+        if key != labelNetwork { labelNetwork = key }
+    }
+
+    private func saveLabels() { if isLoaded { store.save(labels) } }
 
     // MARK: History
 
@@ -648,11 +739,11 @@ final class AppModel {
 
     /// Writes a temp file for the share sheet.
     func exportCSV(_ record: ScanRecord) -> URL? {
-        write(Data(Exporter.csv(record).utf8), name: Self.fileName(record), ext: "csv")
+        write(Data(Exporter.csv(labelled(record)).utf8), name: Self.fileName(record), ext: "csv")
     }
 
     func exportJSON(_ records: [ScanRecord]) -> URL? {
-        guard !records.isEmpty, let data = try? Exporter.json(records) else { return nil }
+        guard !records.isEmpty, let data = try? Exporter.json(records.map { labelled($0) }) else { return nil }
         return write(data, name: records.count == 1 ? Self.fileName(records[0]) : "LankAlyzer \(records.count) scans", ext: "json")
     }
 
@@ -689,6 +780,7 @@ final class AppModel {
         inspectWork?.cancel()
         clearAir()
         scanError = nil
+        demoLabels = DeviceBook()
         if on {
             sensorLink?.stop()
             real = RealState(history: history, access: localNetworkAccess, mode: mode, latencyEnabled: latencyEnabled)
@@ -797,6 +889,7 @@ final class AppModel {
             progress = nil
             let now = Date()
             devices = demoDevices(mode, finished: true, at: now)
+            demoLabels.learn(devices, networkKey: "demo")
             let record = demoRecord(mode, devices: devices, date: began, seconds: now.timeIntervalSince(began))
             lastScan = record
             add(record)

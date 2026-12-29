@@ -142,7 +142,7 @@ private struct ScanNetworkFacts: View {
     }
 
     private func summary(_ scan: ScanRecord) -> some View {
-        let new = model.devices.filter(\.isNew).count
+        let new = model.devices.filter { $0.isNew && model.label(for: $0)?.isTrusted != true }.count
         return ScanStatRow {
             Stat(label: "Devices found", value: "\(model.devices.count)")
             if new > 0 { Stat(label: "New", value: "\(new)") }
@@ -292,44 +292,58 @@ private struct ScanProblem: View {
 
 // MARK: - Results
 
+/// A device as found, and as shown: with its nickname, note and chosen kind.
+private struct ScanEntry: Identifiable {
+    let device: NetDevice
+    let shown: NetDevice
+    var id: String { device.id }
+    var isLabelled: Bool { shown.isTrusted != nil }
+    /// This iPhone needs no name.
+    var isUnnamed: Bool { shown.nickname == nil && !device.isSelf }
+
+    func matches(_ words: String) -> Bool {
+        let fields: [String?] = [shown.nickname, shown.note, device.displayName, device.hostname, device.ip?.description,
+                                 device.mac?.description, device.vendor, device.model, shown.kind.rawValue]
+        return fields.contains { $0?.localizedCaseInsensitiveContains(words) == true }
+    }
+}
+
 private struct ScanResults: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var kind: DeviceKind?
-
-    private var hasFilters: Bool { model.devices.count > 8 }
-
-    /// Filters only apply while their controls are on screen.
-    private var shown: [NetDevice] {
-        guard hasFilters else { return model.devices }
-        let words = query.trimmingCharacters(in: .whitespaces)
-        return model.devices.filter { d in
-            (kind == nil || d.kind == kind) && (words.isEmpty || matches(d, words))
-        }
-    }
-
-    private func matches(_ d: NetDevice, _ words: String) -> Bool {
-        let fields: [String?] = [d.displayName, d.hostname, d.ip?.description, d.mac?.description, d.vendor, d.model, d.kind.rawValue]
-        return fields.contains { $0?.localizedCaseInsensitiveContains(words) == true }
-    }
+    @State private var unnamedOnly = false
+    @State private var editing: DeviceEditing?
 
     var body: some View {
-        if !model.devices.isEmpty {
-            list
-        } else if !model.isScanning, model.scanError == nil, model.link != nil || model.isDemo {
-            empty
+        // The stack stays when the list goes, so losing Wi-Fi does not close an open editor.
+        VStack(spacing: 0) {
+            if !model.devices.isEmpty {
+                list(model.devices.map { ScanEntry(device: $0, shown: $0.labelled(model.label(for: $0))) })
+            } else if !model.isScanning, model.scanError == nil, model.link != nil || model.isDemo {
+                empty
+            }
         }
+        .sheet(item: $editing) { DeviceEditor(subject: $0) }
     }
 
-    private var list: some View {
-        let devices = shown
+    private func list(_ all: [ScanEntry]) -> some View {
+        // Filters only apply while their controls are on screen.
+        let hasFilters = all.count > 8, hasNameFilter = hasFilters || all.contains(where: \.isLabelled)
+        let words = hasFilters ? query.trimmingCharacters(in: .whitespaces) : ""
+        let wanted = hasFilters ? kind : nil, onlyUnnamed = hasNameFilter && unnamedOnly
+        let entries = all.filter { e in
+            (wanted == nil || e.shown.kind == wanted) && (!onlyUnnamed || e.isUnnamed) && (words.isEmpty || e.matches(words))
+        }
+        let unnamed = all.filter(\.isUnnamed).count
         return VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("Devices", trailing: trailing(devices.count))
-            if hasFilters { ScanFilterBar(query: $query, kind: $kind) }
-            if devices.isEmpty {
-                noMatches
+            SectionTitle("Devices", trailing: entries.count == all.count ? "\(all.count) found" : "\(entries.count) of \(all.count)")
+            if hasFilters { ScanFilterBar(query: $query, kind: $kind, present: Set(all.map(\.shown.kind))) }
+            if hasNameFilter { ScanNameFilter(unnamed: unnamed, total: all.count, isOn: $unnamedOnly) }
+            if entries.isEmpty {
+                if onlyUnnamed && unnamed == 0 { allNamed } else { noMatches }
             } else {
-                rows(devices)
+                rows(entries)
             }
             if !model.isScanning, model.lastScan?.mode == .passive {
                 Text("Quiet devices do not announce themselves. An active scan can find them.")
@@ -338,25 +352,47 @@ private struct ScanResults: View {
         }
     }
 
-    private func trailing(_ n: Int) -> String {
-        n == model.devices.count ? "\(n) found" : "\(n) of \(model.devices.count)"
-    }
-
-    private func rows(_ devices: [NetDevice]) -> some View {
+    private func rows(_ entries: [ScanEntry]) -> some View {
         LazyVStack(spacing: 0) {
-            ForEach(devices) { d in
+            ForEach(entries) { e in
                 VStack(spacing: 0) {
-                    if d.id != devices.first?.id { Divider().overlay(Ink.hair).padding(.leading, 60) }
-                    NavigationLink(value: d) { ScanDeviceRow(device: d) }.buttonStyle(.plain)
+                    if e.id != entries.first?.id { Divider().overlay(Ink.hair).padding(.leading, 60) }
+                    link(e)
                 }
             }
         }
         .card(padding: 0)
     }
 
+    private func link(_ e: ScanEntry) -> some View {
+        NavigationLink(value: e.device) { ScanDeviceRow(device: e.shown) }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if model.canLabel(e.device) {
+                    let isMine = e.shown.isTrusted == true
+                    Button { editing = model.editing(e.device) } label: { Label("Rename", systemImage: "pencil") }
+                    Button { model.setTrusted(!isMine, for: e.device) } label: {
+                        Label(isMine ? "Not mine" : "This is mine", systemImage: isMine ? "xmark.circle" : "checkmark.circle")
+                    }
+                }
+            }
+    }
+
+    private var allNamed: some View {
+        EmptyNote(title: "All named", message: "Every device in this list has a name.") {
+            Button("Show all devices") { clear() }.buttonStyle(LineButtonStyle())
+        }
+    }
+
+    private func clear() {
+        query = ""
+        kind = nil
+        unnamedOnly = false
+    }
+
     private var noMatches: some View {
         EmptyNote(title: "No matches", message: "No device fits this filter.") {
-            Button("Clear filter") { query = ""; kind = nil }.buttonStyle(LineButtonStyle())
+            Button("Clear filter") { clear() }.buttonStyle(LineButtonStyle())
         }
     }
 
@@ -371,15 +407,44 @@ private struct ScanResults: View {
     }
 }
 
+/// Says how many devices still lack a nickname, and can show only those.
+private struct ScanNameFilter: View {
+    let unnamed: Int, total: Int
+    @Binding var isOn: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { button; line.lineLimit(1) }
+            VStack(alignment: .leading, spacing: 6) { button; line.fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    private var line: some View { Text(words).font(.small).monospacedDigit().foregroundStyle(Ink.soft) }
+
+    private var words: String {
+        if unnamed == 0 { return "All devices are named" }
+        return "\(unnamed) of \(total) \(unnamed == 1 ? "isn't" : "aren't") named yet"
+    }
+
+    private var button: some View {
+        Button { isOn.toggle() } label: {
+            Text("Not named yet").font(.bodyBold).lineLimit(1).foregroundStyle(isOn ? Ink.onInk : Ink.ink)
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                .background { if isOn { SlabShape(notch: 8).fill(Ink.ink) } else { Ink.sheet.overlay(CornerFrame()) } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows only devices without a nickname")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
 private struct ScanFilterBar: View {
     @Binding var query: String
     @Binding var kind: DeviceKind?
-    @Environment(AppModel.self) private var model
+    let present: Set<DeviceKind>
 
-    private var kinds: [DeviceKind] {
-        let present = Set(model.devices.map(\.kind))
-        return DeviceKind.allCases.filter { present.contains($0) || $0 == kind }
-    }
+    private var kinds: [DeviceKind] { DeviceKind.allCases.filter { present.contains($0) || $0 == kind } }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {

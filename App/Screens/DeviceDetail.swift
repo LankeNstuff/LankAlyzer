@@ -9,8 +9,11 @@ struct DeviceDetail: View {
     /// A stored copy must never be swapped for a live device that happens to have the same address today.
     var isStored = false
     var isDemo = false
+    /// Network of the saved scan a stored copy comes from, to find its nickname.
+    var recordKey: String?
 
     @Environment(AppModel.self) private var model
+    @State private var editing: DeviceEditing?
 
     private var current: NetDevice {
         guard !isStored else { return device }
@@ -19,15 +22,21 @@ struct DeviceDetail: View {
         return heard.max { $0.lastSeen < $1.lastSeen } ?? device
     }
 
+    private func label(for d: NetDevice) -> DeviceLabel? {
+        isStored ? recordKey.flatMap { model.label(for: d, in: $0, isDemo: isDemo) } : model.label(for: d)
+    }
+
     private var showsDemo: Bool { isStored ? isDemo : model.isDemo || isDemo }
 
     var body: some View {
-        let d = current
+        let d = current, written = label(for: d)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                DeviceHeader(device: d, isDemo: showsDemo)
+                DeviceHeader(device: d.labelled(written), isDemo: showsDemo)
+                if !isStored && model.canLabel(d) { editButton(d) }
+                if let note = written?.note { noteCard(note) }
                 if canInspect && !isStored && !d.isSelf && d.ip != nil { DeviceCheckButton(device: d) }
-                facts(d)
+                facts(d, written)
                 services(d)
                 ports(d)
             }
@@ -37,12 +46,28 @@ struct DeviceDetail: View {
         .background(Paper(seed: 11))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .sheet(item: $editing) { DeviceEditor(subject: $0) }
     }
 
-    private func facts(_ d: NetDevice) -> some View {
+    private func editButton(_ d: NetDevice) -> some View {
+        Button { editing = model.editing(d) } label: { Label("Edit name", systemImage: "pencil").frame(maxWidth: .infinity) }
+            .buttonStyle(LineButtonStyle())
+    }
+
+    private func noteCard(_ note: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Note")
+            Text(note).font(.bodyText).foregroundStyle(Ink.ink).fixedSize(horizontal: false, vertical: true).card()
+        }
+    }
+
+    private func facts(_ d: NetDevice, _ written: DeviceLabel?) -> some View {
+        var own: [ScanFact] = []
+        if written?.nickname != nil { own.append(ScanFact(label: "Original name", value: d.displayName, copies: true)) }
+        if let k = written?.kind, k != d.kind { own.append(ScanFact(label: "Detected as", value: d.kind.rawValue)) }
+        return VStack(alignment: .leading, spacing: 10) {
             SectionTitle("Details")
-            ScanFactTable(facts: ScanFact.list(for: d))
+            ScanFactTable(facts: own + ScanFact.list(for: d))
             if d.mac == nil {
                 Text("iOS hides hardware addresses from apps, so none is shown here.")
                     .font(.small).foregroundStyle(Ink.soft).fixedSize(horizontal: false, vertical: true)
@@ -71,8 +96,11 @@ struct DeviceDetail: View {
 }
 
 private struct DeviceHeader: View {
+    /// With its nickname, if it has one.
     let device: NetDevice
     let isDemo: Bool
+
+    private var name: String { device.nickname ?? device.displayName }
 
     var body: some View {
         ScanSkyPanel(seed: 5) {
@@ -81,7 +109,7 @@ private struct DeviceHeader: View {
                     Image(systemName: device.kind.symbol).font(.title).frame(minWidth: 40).padding(.top, 4)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(device.displayName).font(.display(32)).tracking(-1.3).lineLimit(3).minimumScaleFactor(0.6)
+                        Text(name).font(.display(32)).tracking(-1.3).lineLimit(3).minimumScaleFactor(0.6)
                             .accessibilityAddTraits(.isHeader)
                         if let kind = kindText { Text(kind).font(.bodyText).foregroundStyle(Ink.pale) }
                     }
@@ -95,12 +123,13 @@ private struct DeviceHeader: View {
 
     private var kindText: String? {
         if device.kind == .unknown { return "Unknown kind of device" }
-        return device.kind.rawValue == device.displayName ? nil : device.kind.rawValue
+        return device.kind.rawValue == name ? nil : device.kind.rawValue
     }
 
     private var tags: [String] {
         var t: [String] = []
         if device.isSelf { t.append("This iPhone") }
+        if device.isTrusted == true { t.append("Yours") }
         if device.isNew { t.append("New") }
         if isDemo { t.append("Demo") }
         return t
@@ -174,6 +203,7 @@ struct ScanLightTag: View {
 }
 
 /// Device line for lists. Put it inside a single card with dividers between rows.
+/// Shows the nickname and trust of a `labelled` device.
 struct ScanDeviceRow: View {
     let device: NetDevice
 
@@ -183,6 +213,9 @@ struct ScanDeviceRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 title
+                if let n = device.nickname, n != device.displayName {
+                    Text(device.displayName).font(.small).foregroundStyle(Ink.soft).lineLimit(1)
+                }
                 details
             }
             Spacer(minLength: 8)
@@ -193,7 +226,7 @@ struct ScanDeviceRow: View {
     }
 
     private var name: some View {
-        Text(device.displayName).font(.bodyBold).foregroundStyle(Ink.ink).multilineTextAlignment(.leading)
+        Text(device.nickname ?? device.displayName).font(.bodyBold).foregroundStyle(Ink.ink).multilineTextAlignment(.leading)
     }
 
     private var title: some View {
@@ -204,8 +237,11 @@ struct ScanDeviceRow: View {
     }
 
     @ViewBuilder private var tags: some View {
-        if device.isNew || device.isSelf {
+        if device.isNew || device.isSelf || device.isTrusted == true {
             HStack(spacing: 6) {
+                if device.isTrusted == true {
+                    Image(systemName: "checkmark.circle.fill").font(.footnote).foregroundStyle(Ink.cobalt).accessibilityLabel("Yours")
+                }
                 if device.isNew { Tag("New") }
                 if device.isSelf { Tag("This iPhone", filled: false) }
             }

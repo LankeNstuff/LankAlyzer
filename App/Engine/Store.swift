@@ -14,7 +14,7 @@ final class Store {
     /// Networks read from text shared by Apple's AirPort Utility.
     struct AirImport: Codable, Sendable { var date: Date, accessPoints: [AccessPoint] }
     struct Contents: Sendable {
-        var history: [ScanRecord], known: KnownDevices, networks: Networks, readings: [WiFiReading], airImport: AirImport?
+        var history: [ScanRecord], known: KnownDevices, labels: DeviceBook, networks: Networks, readings: [WiFiReading], airImport: AirImport?
     }
 
     private let files = JSONFileStore(directory: URL.applicationSupportDirectory.appendingPathComponent("LankAlyzer"))
@@ -22,6 +22,7 @@ final class Store {
     func load() async -> Contents {
         Contents(history: await files.load([ScanRecord].self, named: "history") ?? [],
                  known: await files.load(KnownDevices.self, named: "known-devices") ?? KnownDevices(),
+                 labels: await files.load(DeviceBook.self, named: "device-labels") ?? DeviceBook(),
                  networks: await files.load(Networks.self, named: "networks") ?? Networks(),
                  readings: await files.load([WiFiReading].self, named: "readings") ?? [],
                  airImport: await files.load([AirImport].self, named: "air-import")?.first)
@@ -29,6 +30,7 @@ final class Store {
 
     func save(_ history: [ScanRecord]) { files.save(history, named: "history") }
     func save(_ known: KnownDevices) { files.save(known, named: "known-devices") }
+    func save(_ labels: DeviceBook) { files.save(labels, named: "device-labels") }
     func save(_ networks: Networks) { files.save(networks, named: "networks") }
     func save(_ readings: [WiFiReading]) { files.save(readings, named: "readings") }
     func save(_ airImport: AirImport?) { files.save(airImport.map { [$0] } ?? [], named: "air-import") }

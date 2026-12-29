@@ -257,12 +257,13 @@ private struct ClientList: View {
 }
 
 private struct ClientRow: View {
+    @Environment(AppModel.self) private var model
     let device: NetDevice
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: device.kind.symbol).font(.system(size: 18)).foregroundStyle(Ink.ink).frame(width: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(AirText.maker(device)).font(.bodyBold).foregroundStyle(Ink.ink).lineLimit(2).multilineTextAlignment(.leading)
+                Text(model.label(for: device)?.nickname ?? AirText.maker(device)).font(.bodyBold).foregroundStyle(Ink.ink).lineLimit(2).multilineTextAlignment(.leading)
                 if let mac = device.mac { Text(mac.description).font(.mono).foregroundStyle(Ink.soft) }
             }
             Spacer(minLength: 8)

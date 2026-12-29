@@ -20,7 +20,7 @@ struct LogScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(for: ScanRecord.self) { LogDetail(record: $0) }
         .navigationDestination(for: LogDevice.self) {
-            DeviceDetail(device: $0.device, canInspect: false, isStored: true, isDemo: $0.isDemo)
+            DeviceDetail(device: $0.device, canInspect: false, isStored: true, isDemo: $0.isDemo, recordKey: $0.networkKey)
         }
         .sheet(item: $exported) { LogShareSheet(url: $0.url).presentationDetents([.medium, .large]) }
         .alert("Export failed", isPresented: $exportFailed) {
@@ -71,6 +71,7 @@ private struct LogFile: Identifiable {
 /// Navigation value for a stored device, so it is never mixed up with a live one.
 private struct LogDevice: Hashable {
     let device: NetDevice
+    let networkKey: String
     let isDemo: Bool
 }
 
@@ -137,7 +138,8 @@ private struct LogDaySection: View {
     }
 
     private func link(_ record: ScanRecord) -> some View {
-        NavigationLink(value: record) { LogRow(record: record) }
+        // Trusted devices no longer count as new. Most scans have nothing new, so there is nothing to look up.
+        NavigationLink(value: record) { LogRow(record: record.newDeviceCount > 0 ? model.labelled(record) : record) }
             .buttonStyle(.plain)
             .contextMenu {
                 Button(role: .destructive) { model.delete(record) } label: { Label("Delete", systemImage: "trash") }
@@ -211,7 +213,8 @@ private struct LogDetail: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let new = model.labelled(record).newDeviceCount
+        return VStack(alignment: .leading, spacing: 10) {
             Text(record.networkName).font(.display(38)).tracking(-1.6).lineLimit(3).minimumScaleFactor(0.6)
                 .foregroundStyle(Ink.ink).accessibilityAddTraits(.isHeader)
             Text("\(ScanWords.moment(record.date)), \(record.kindWords.lowercased())")
@@ -220,7 +223,7 @@ private struct LogDetail: View {
             ScanStatRow {
                 if !record.accessPoints.isEmpty { Stat(label: "Networks", value: "\(record.accessPoints.count)") }
                 Stat(label: "Devices", value: "\(record.devices.count + record.clientCount)")
-                if record.newDeviceCount > 0 { Stat(label: "New", value: "\(record.newDeviceCount)") }
+                if new > 0 { Stat(label: "New", value: "\(new)") }
             }
         }
     }
@@ -255,7 +258,7 @@ private struct LogDetail: View {
                     ForEach(record.devices) { d in
                         VStack(spacing: 0) {
                             if d.id != record.devices.first?.id { Divider().overlay(Ink.hair).padding(.leading, 60) }
-                            LogDeviceLink(device: d, isDemo: record.isDemo)
+                            LogDeviceLink(device: d, networkKey: record.networkKey, isDemo: record.isDemo)
                         }
                     }
                 }
@@ -268,16 +271,21 @@ private struct LogDetail: View {
 
     @ViewBuilder private var networks: some View {
         if !record.accessPoints.isEmpty {
-            LogNetworks(networks: record.accessPoints.sorted { $0.rssi > $1.rssi }, isDemo: record.isDemo)
+            LogNetworks(networks: record.accessPoints.sorted { $0.rssi > $1.rssi }, networkKey: record.networkKey, isDemo: record.isDemo)
         }
     }
 }
 
 private struct LogDeviceLink: View {
     let device: NetDevice
+    let networkKey: String
     let isDemo: Bool
+    @Environment(AppModel.self) private var model
     var body: some View {
-        NavigationLink(value: LogDevice(device: device, isDemo: isDemo)) { ScanDeviceRow(device: device) }.buttonStyle(.plain)
+        NavigationLink(value: LogDevice(device: device, networkKey: networkKey, isDemo: isDemo)) {
+            ScanDeviceRow(device: device.labelled(model.label(for: device, in: networkKey, isDemo: isDemo)))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -347,6 +355,7 @@ private struct LogChange: Identifiable {
 private struct LogChanges: View {
     let record: ScanRecord
     let earlier: ScanRecord
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         let changes = LogChange.between(earlier, record)
@@ -378,8 +387,8 @@ private struct LogChanges: View {
     @ViewBuilder private func row(_ change: LogChange) -> some View {
         switch change.subject {
         case .device(let d):
-            NavigationLink(value: LogDevice(device: d, isDemo: record.isDemo)) {
-                line(d.displayName, detail: d.ip?.description ?? d.mac?.description, joined: change.joined, opens: true)
+            NavigationLink(value: LogDevice(device: d, networkKey: record.networkKey, isDemo: record.isDemo)) {
+                line(model.label(for: d, in: record.networkKey, isDemo: record.isDemo)?.nickname ?? d.displayName, detail: d.ip?.description ?? d.mac?.description, joined: change.joined, opens: true)
             }
             .buttonStyle(.plain)
         case .network(let ap):
@@ -408,6 +417,7 @@ private struct LogChanges: View {
 
 private struct LogNetworks: View {
     let networks: [AccessPoint]
+    let networkKey: String
     let isDemo: Bool
     @State private var open: Set<MACAddress> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -444,7 +454,7 @@ private struct LogNetworks: View {
         VStack(spacing: 0) {
             ForEach(ap.clients) { c in
                 Divider().overlay(Ink.faint)
-                LogDeviceLink(device: c, isDemo: isDemo)
+                LogDeviceLink(device: c, networkKey: networkKey, isDemo: isDemo)
             }
         }
         .padding(.leading, 16)

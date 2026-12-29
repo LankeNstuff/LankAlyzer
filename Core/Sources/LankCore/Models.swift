@@ -53,6 +53,10 @@ public struct NetDevice: Identifiable, Codable, Hashable, Sendable {
     public var sources: Set<DiscoverySource>
     public var firstSeen: Date
     public var lastSeen: Date
+    /// What the person wrote, filled in by `labelled(_:)` for showing and exporting. `DeviceBook` holds the original.
+    public var nickname: String?
+    public var note: String?
+    public var isTrusted: Bool?
 
     public init(id: String, ip: IPv4? = nil, mac: MACAddress? = nil, name: String? = nil, hostname: String? = nil,
                 model: String? = nil, vendor: String? = nil, kind: DeviceKind = .unknown, services: [String] = [],
@@ -65,6 +69,7 @@ public struct NetDevice: Identifiable, Codable, Hashable, Sendable {
         self.isSelf = isSelf; self.isNew = isNew; self.sources = sources; self.firstSeen = firstSeen; self.lastSeen = lastSeen
     }
 
+    /// The device's own name, or the best description of it.
     public var displayName: String {
         if let n = name, !n.isEmpty { return n }
         if let h = hostname, !h.isEmpty { return h.hasSuffix(".local") ? String(h.dropLast(6)) : h }

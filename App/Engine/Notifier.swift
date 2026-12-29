@@ -23,13 +23,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Devices carrying a nickname go by that.
     func announce(_ devices: [NetDevice], on network: String) {
         guard !devices.isEmpty else { return }
         let c = UNMutableNotificationContent()
         let place = network == AppModel.unnamedNetwork ? "this network" : network
         c.title = devices.count == 1 ? "New device on \(place)" : "\(devices.count) new devices on \(place)"
         let names = devices.prefix(3).map { d in
-            d.ip.map { "\(d.displayName) (\($0))" } ?? d.displayName
+            let name = d.nickname ?? d.displayName
+            return d.ip.map { "\(name) (\($0))" } ?? name
         }
         c.body = names.joined(separator: ", ") + (devices.count > 3 ? " and \(devices.count - 3) more" : "")
         c.sound = .default
