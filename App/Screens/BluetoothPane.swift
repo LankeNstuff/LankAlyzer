@@ -33,13 +33,16 @@ struct BluetoothPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             if model.state == .scanning {
-                BluetoothSummary(devices: model.devices, active: !reduceMotion)
+                BluetoothSummary(devices: model.devices, active: !reduceMotion && !model.isPaused)
                 if model.devices.isEmpty {
-                    EmptyNote(title: "Listening", message: "Devices appear here as they are heard.") { ProgressView().accessibilityLabel("Working") }
+                    if model.isPaused {
+                        EmptyNote(title: "Paused", message: "Nothing was heard before you paused. Tap Resume to keep listening.")
+                    } else {
+                        EmptyNote(title: "Listening", message: "Devices appear here as they are heard.") { ProgressView().accessibilityLabel("Working") }
+                    }
                 } else {
-                    BluetoothList(devices: model.devices) { open = $0 }
+                    BluetoothList(devices: model.devices, isPaused: model.isPaused) { open = $0 }
                 }
-                Button { model.stop() } label: { Text("Stop listening").frame(maxWidth: .infinity) }.buttonStyle(LineButtonStyle())
             } else {
                 SkyBanner(seed: 27, active: model.state == .starting && !reduceMotion, minHeight: 210) { EmptyView() }
                 BluetoothStateNote(state: model.state)
@@ -50,6 +53,32 @@ struct BluetoothPane: View {
         .onAppear { model.show("list", sceneActive: scenePhase == .active) }
         .onDisappear { model.hide("list") }
         .onChange(of: scenePhase) { _, phase in model.setSceneActive(phase == .active) }
+    }
+}
+
+/// Pause and Stop, fixed to the bottom of the air screen so a growing list never moves them.
+struct BluetoothControls: View {
+    private let model = BluetoothModel.shared
+
+    var body: some View {
+        if model.state == .scanning {
+            HStack(spacing: 10) {
+                Button { model.setPaused(!model.isPaused) } label: {
+                    Label(model.isPaused ? "Resume" : "Pause", systemImage: model.isPaused ? "play.fill" : "pause.fill").lineLimit(1)
+                }
+                .buttonStyle(SlabButtonStyle())
+                .accessibilityHint(model.isPaused ? "Lets the list update again" : "Keeps the list as it is")
+                Button { model.stop() } label: {
+                    Label("Stop", systemImage: "stop.fill").lineLimit(1).frame(maxWidth: .infinity, minHeight: 56)
+                }
+                .buttonStyle(LineButtonStyle())
+                .accessibilityHint("Stops listening and clears the list")
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .background(Ink.paper)
+            .overlay(alignment: .top) { Rectangle().fill(Ink.hair).frame(height: 1).accessibilityHidden(true) }
+        }
     }
 }
 
@@ -143,6 +172,7 @@ private struct BluetoothFilter: Equatable {
 
 private struct BluetoothList: View {
     let devices: [BluetoothDevice]
+    let isPaused: Bool
     let onOpen: (BluetoothDevice) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -154,13 +184,15 @@ private struct BluetoothList: View {
     // The re-sort task keeps the values it started with, so it reads the devices from here.
     @State private var latest: [BluetoothDevice] = []
     @State private var touch = TouchWatch()
+    // Read by the re-sort task for the same reason.
+    @State private var isHeld = false
 
     var body: some View {
         let shown = visible
         VStack(alignment: .leading, spacing: 12) {
             BluetoothSearch(text: $filter.search)
             controls
-            SectionTitle("Devices", trailing: filter.isActive ? "\(shown.count.formatted()) of \(devices.count.formatted())" : nil)
+            SectionTitle(isPaused ? "Devices, paused" : "Devices", trailing: filter.isActive ? "\(shown.count.formatted()) of \(devices.count.formatted())" : nil)
             if shown.isEmpty { nothing } else { rows(shown) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { _ in touch.lastMove = Date() }
@@ -168,12 +200,13 @@ private struct BluetoothList: View {
             latest = now
             if settled.isEmpty { settle(now, exact: true) }
         }
+        .onChange(of: isPaused, initial: true) { _, now in isHeld = now }
         .onChange(of: sort) { settle(devices, exact: true) }
         .onChange(of: filter) { settle(devices, exact: true) }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(4))
-                if !Task.isCancelled && !touch.isBusy { settle(latest, exact: false) }
+                if !Task.isCancelled && !isHeld && !touch.isBusy { settle(latest, exact: false) }
             }
         }
     }

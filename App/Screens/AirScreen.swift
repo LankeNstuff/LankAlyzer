@@ -152,6 +152,7 @@ struct AirScreen: View {
 
     var body: some View {
         Page(title: "air.", seed: 21, accessory: { demoTag }, content: { content })
+            .safeAreaInset(edge: .bottom, spacing: 0) { if kind == .bluetooth { BluetoothControls() } }
             .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
             .scrollDismissesKeyboard(.immediately)
             .toolbar(.hidden, for: .navigationBar)

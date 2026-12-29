@@ -29,6 +29,8 @@ final class BluetoothModel {
     static let shared = BluetoothModel()
 
     private(set) var state = BluetoothState.off
+    /// While paused the list stands still: nothing is added, updated or dropped. The finder still follows its one device.
+    private(set) var isPaused = false
     /// In the order they were first heard.
     private(set) var devices: [BluetoothDevice] = []
     /// The device open in the finder. Kept on its last known data when it goes quiet.
@@ -45,6 +47,7 @@ final class BluetoothModel {
     @ObservationIgnored private var heard: [UUID: BluetoothDevice] = [:]
     @ObservationIgnored private var followedID: UUID?
     @ObservationIgnored private var ticker: Task<Void, Never>?
+    @ObservationIgnored private var listeningSince = Date.distantPast
 
     /// The first call makes iOS ask for Bluetooth access.
     func start() {
@@ -64,8 +67,15 @@ final class BluetoothModel {
         refresh()
     }
 
+    func setPaused(_ paused: Bool) {
+        guard isPaused != paused else { return }
+        isPaused = paused
+        refresh()
+    }
+
     func stop() {
         wanted = false
+        isPaused = false
         refresh()
         heard = [:]
         devices = []
@@ -106,9 +116,10 @@ final class BluetoothModel {
     private func refresh() {
         let next = currentState
         if state != next { state = next }
-        let listen = next == .scanning && sceneActive && !viewers.isEmpty
+        let listen = next == .scanning && sceneActive && (isPaused ? viewers.contains("finder") : !viewers.isEmpty)
         if listen, ticker == nil {
             ear?.listen()
+            listeningSince = Date()
             // Coming back after a pause is not the same as losing the device.
             if follower != nil { follower = SignalFollower(now: Date()) }
             ticker = Task { [weak self] in
@@ -166,11 +177,14 @@ final class BluetoothModel {
     /// Everything on screen changes here, about three times a second, however busy the air is.
     private func tick() {
         let now = Date()
-        heard = heard.filter { now.timeIntervalSince($0.value.lastSeen) <= Self.forgetAfter }
-        let next = heard.values.sorted { a, b in
-            a.firstSeen != b.firstSeen ? a.firstSeen < b.firstSeen : a.id.uuidString < b.id.uuidString
+        if !isPaused {
+            // Time spent not listening doesn't count as silence.
+            heard = heard.filter { now.timeIntervalSince(max($0.value.lastSeen, listeningSince)) <= Self.forgetAfter }
+            let next = heard.values.sorted { a, b in
+                a.firstSeen != b.firstSeen ? a.firstSeen < b.firstSeen : a.id.uuidString < b.id.uuidString
+            }
+            if next != devices { devices = next }
         }
-        if next != devices { devices = next }
 
         guard let id = followedID, var f = follower else { return }
         let current = heard[id]
