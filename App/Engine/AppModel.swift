@@ -32,6 +32,7 @@ enum LocalNetworkAccess: Equatable, Sendable { case unknown, allowed, probablyDe
 
 @MainActor @Observable
 final class AppModel {
+    static let shared = AppModel()
     // Link
     private(set) var link: LinkInfo?                    // nil when not on Wi-Fi
     private(set) var localNetworkAccess: LocalNetworkAccess = .unknown
