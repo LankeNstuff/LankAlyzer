@@ -17,10 +17,12 @@ struct BluetoothDetail: View {
             VStack(alignment: .leading, spacing: 20) {
                 if model.state == .scanning {
                     finder
+                    if !current.advert.readings.isEmpty { BluetoothReadingsCard(device: current) }
                     BluetoothActions(device: current)
                 } else {
                     BluetoothStateNote(state: model.state)
                 }
+                BluetoothKeepCard(device: current)
                 BluetoothFacts(device: current)
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 32)
@@ -166,7 +168,7 @@ private struct BluetoothFacts: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle("Facts")
             VStack(alignment: .leading, spacing: 0) {
-                FactRow("Name", device.name ?? "Not shared")
+                FactRow("Name", device.sharedName ?? "Not shared")
                 FactRow("Maker", ad.maker ?? "Unknown")
                 if let kind = ad.kind { FactRow("Likely kind", kind.label) }
                 if let open = ad.isConnectable { FactRow("Accepts connections", open ? "Yes" : "No") }

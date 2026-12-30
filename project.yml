@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "1.3.0"
+    CURRENT_PROJECT_VERSION: "5"
     TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -39,7 +39,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: LankAlyzer looks for devices on the Wi-Fi network you have joined. Results stay on this iPhone.
         NSBluetoothAlwaysUsageDescription: LankAlyzer lists Bluetooth devices nearby, and can receive results from your own Wi-Fi sensor. It connects to one only when you ask it to.
-        NSLocationWhenInUseUsageDescription: iOS requires location permission before an app may read the name of the Wi-Fi network you have joined. Your location is never stored.
+        NSLocationWhenInUseUsageDescription: LankAlyzer uses your location to tell whether a Bluetooth device has moved along with you. It is only used while the app is open and is never stored or sent.
         CFBundleURLTypes:
           - CFBundleURLName: com.lankenstuff.lankalyzer
             CFBundleURLSchemes: [lankalyzer]

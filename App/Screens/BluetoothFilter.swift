@@ -44,6 +44,7 @@ struct BluetoothFilter: Equatable {
     var search = ""
     var namedOnly = false
     var connectableOnly = false
+    var readingsOnly = false
     var reach = BluetoothReach.any
     /// Empty means all.
     var makers: Set<String> = []
@@ -58,6 +59,7 @@ struct BluetoothFilter: Equatable {
     func includes(_ d: BluetoothDevice, rssi: Int) -> Bool {
         if namedOnly && d.name == nil { return false }
         if connectableOnly && d.advert.isConnectable != true { return false }
+        if readingsOnly && d.advert.readings.isEmpty { return false }
         if rssi < reach.weakest { return false }
         if !makers.isEmpty && !makers.contains(Self.maker(d)) { return false }
         if !kinds.isEmpty && !kinds.contains(Self.kind(d)) { return false }
@@ -81,6 +83,7 @@ struct BluetoothFilter: Equatable {
         }
         if reach != .any { add(reach.label) { $0.reach = .any } }
         if connectableOnly { add("Accepts connections") { $0.connectableOnly = false } }
+        if readingsOnly { add("Sends readings") { $0.readingsOnly = false } }
         for k in kinds.sorted() { add(k) { $0.kinds.remove(k) } }
         for m in makers.sorted() { add(m) { $0.makers.remove(m) } }
         return out
@@ -139,6 +142,8 @@ struct BluetoothFilterSheet: View {
                             row("Has a name", isOn: filter.namedOnly) { filter.namedOnly.toggle() }
                             Hairline().padding(.horizontal, 16)
                             row("Accepts connections", isOn: filter.connectableOnly) { filter.connectableOnly.toggle() }
+                            Hairline().padding(.horizontal, 16)
+                            row("Sends readings", isOn: filter.readingsOnly) { filter.readingsOnly.toggle() }
                         }
                         .background(Ink.sheet).overlay(CornerFrame())
                     }

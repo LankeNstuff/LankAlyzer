@@ -151,8 +151,9 @@ struct BluetoothActions: View {
     }
 
     private var summary: String {
-        var lines = ["Name: \(device.name ?? "Not shared")", "Maker: \(device.advert.maker ?? "Unknown")"]
+        var lines = ["Name: \(device.sharedName ?? "Not shared")", "Maker: \(device.advert.maker ?? "Unknown")"]
         if let kind = device.advert.kind { lines.append("Likely kind: \(kind.label)") }
+        lines += device.advert.readings.map { "\($0.label): \($0.value)" }
         lines.append("Signal: \(device.rssi) dBm")
         lines.append("Last heard: \(device.lastSeen.formatted(date: .abbreviated, time: .standard))")
         if let visit {

@@ -34,6 +34,8 @@ public struct BluetoothAdvert: Hashable, Sendable {
     public private(set) var isConnectable: Bool?
     /// Power the device says it sends with, in dBm.
     public private(set) var txPower: Int?
+    /// Sensor values the device broadcasts for anyone to hear.
+    public private(set) var readings: [BluetoothService.Line] = []
     private var isBeacon = false
     /// The company number belongs to the message format, not to the maker of the device.
     private var isBorrowedID = false
@@ -63,6 +65,11 @@ public struct BluetoothAdvert: Hashable, Sendable {
         }
         let ids = serviceUUIDs.prefix(Self.maxServices) + serviceData.keys.prefix(Self.maxServices)
         services = Self.limited(Set(ids.compactMap(Self.shortID)))
+        var data: [UInt16: [UInt8]] = [:]
+        for (key, value) in serviceData.prefix(Self.maxServices) {
+            if let id = Self.shortID(key) { data[id] = [UInt8](value.prefix(64)) }
+        }
+        readings = BluetoothReadings.decode(name: name, manufacturer: [UInt8]((manufacturerData ?? Data()).prefix(64)), services: data)
     }
 
     /// Devices spread their details over several broadcasts. Newer values win, missing ones are kept.
@@ -77,10 +84,15 @@ public struct BluetoothAdvert: Hashable, Sendable {
         // Many devices alternate between messages that do and don't take connections.
         isConnectable = isConnectable == true ? true : newer.isConnectable ?? isConnectable
         txPower = newer.txPower ?? txPower
+        // Some sensors send one value at a time.
+        for line in newer.readings {
+            if let i = readings.firstIndex(where: { $0.label == line.label }) { readings[i].value = line.value } else { readings.append(line) }
+        }
     }
 
     public var kind: BluetoothKind? {
-        BluetoothKind.services.first { !$0.ids.isDisjoint(with: services) }?.kind ?? (isBeacon ? .beacon : nil)
+        BluetoothKind.services.first { !$0.ids.isDisjoint(with: services) }?.kind
+            ?? (isBeacon ? .beacon : readings.contains { $0.label == "Temperature" } ? .environment : nil)
     }
 
     public var maker: String? {

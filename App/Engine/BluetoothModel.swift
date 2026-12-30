@@ -13,8 +13,15 @@ struct BluetoothDevice: Identifiable, Hashable {
     var level: Double
     let firstSeen: Date
     var lastSeen: Date
+    /// The person's own name for it. Set only for favourites.
+    var nickname: String?
+    /// Where it was first heard, and the furthest from there it was heard since, in metres. Never stored.
+    var origin: Spot?
+    var carried: Double = 0
 
-    var name: String? { advert.name ?? knownName }
+    var isFavourite: Bool { nickname != nil }
+    var sharedName: String? { advert.name ?? knownName }
+    var name: String? { nickname ?? sharedName }
     var displayName: String { name ?? "Unnamed device" }
     var rssi: Int { Int(level.rounded()) }
 }
@@ -41,8 +48,14 @@ struct BluetoothVisit: Equatable {
     var isLive: Bool { if case .ended = stage { return false } else { return true } }
 }
 
+struct BluetoothNotice: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    let isArrival: Bool
+}
+
 /// Lists Bluetooth devices nearby by listening to what they broadcast. Connects only to a device the person picks
-/// and confirms, one at a time, and stores nothing.
+/// and confirms, one at a time, and stores only the favourites.
 @MainActor @Observable
 final class BluetoothModel {
     static let shared = BluetoothModel()
@@ -57,6 +70,14 @@ final class BluetoothModel {
     private(set) var follower: SignalFollower?
     private(set) var visit: BluetoothVisit?
 
+    /// In the order they were added.
+    private(set) var favourites: [BluetoothFavourite] = []
+    /// Favourites being heard right now.
+    private(set) var present: [UUID: BluetoothDevice] = [:]
+    /// Comings and goings to show at the top of the screen, oldest first.
+    private(set) var notices: [BluetoothNotice] = []
+    private(set) var spotAccess = SpotWatch.Access.notAsked
+
     private static let limit = 500
     private static let forgetAfter: TimeInterval = 60
 
@@ -67,6 +88,12 @@ final class BluetoothModel {
     @ObservationIgnored private var heard: [UUID: BluetoothDevice] = [:]
     @ObservationIgnored private var followedID: UUID?
     @ObservationIgnored private var ticker: Task<Void, Never>?
+    @ObservationIgnored private var nicknames: [UUID: String] = [:]
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var isLoaded = false
+    @ObservationIgnored private var watch = PresenceWatch(now: .distantPast)
+    @ObservationIgnored private var spots: SpotWatch?
+    @ObservationIgnored private let files = JSONFileStore(directory: URL.applicationSupportDirectory.appendingPathComponent("LankAlyzer"))
     @ObservationIgnored private var visitTimer: Task<Void, Never>?
     @ObservationIgnored private var ringTimer: Task<Void, Never>?
     @ObservationIgnored private var listeningSince = Date.distantPast
@@ -75,6 +102,16 @@ final class BluetoothModel {
     func start() {
         guard !wanted else { return }
         wanted = true
+        load()
+        watch = PresenceWatch(now: Date())
+        if spots == nil {
+            let s = SpotWatch()
+            s.onAccess = { [weak self] access in
+                MainActor.assumeIsolated { self?.spotAccess = access }
+            }
+            spots = s
+            spotAccess = s.access
+        }
         if ear == nil {
             let e = BluetoothEar()
             e.onState = { [weak self] in
@@ -104,7 +141,107 @@ final class BluetoothModel {
         refresh()
         heard = [:]
         devices = []
+        present = [:]
     }
+
+    // MARK: Favourites
+
+    func load() {
+        guard loading == nil else { return }
+        loading = Task { [weak self, files] in
+            let saved = await files.load([BluetoothFavourite].self, named: "bluetooth-favourites") ?? []
+            guard let self else { return }
+            self.favourites = saved
+            self.isLoaded = true
+            self.favouritesChanged()
+        }
+    }
+
+    func favourite(_ id: UUID) -> BluetoothFavourite? { favourites.first { $0.id == id } }
+
+    /// Adds the device or renames it. An empty name falls back to the one it shares.
+    func keep(_ device: BluetoothDevice, as name: String) {
+        guard isLoaded else { return }
+        let name = BluetoothAdvert.cleanName(name).map { String($0.prefix(BluetoothFavourite.maxName)) } ?? device.sharedName ?? "My device"
+        if let i = favourites.firstIndex(where: { $0.id == device.id }) {
+            favourites[i].name = name
+        } else {
+            favourites.append(BluetoothFavourite(id: device.id, name: name, lastHeard: device.lastSeen, lastLevel: device.rssi))
+        }
+        favouritesChanged()
+        saveFavourites()
+    }
+
+    func setAlerts(_ on: Bool, for id: UUID) {
+        guard let i = favourites.firstIndex(where: { $0.id == id }) else { return }
+        favourites[i].alerts = on
+        saveFavourites()
+        refresh()
+    }
+
+    func removeFavourite(_ id: UUID) {
+        favourites.removeAll { $0.id == id }
+        present[id] = nil
+        favouritesChanged()
+        saveFavourites()
+        refresh()
+    }
+
+    func dismissNotice(_ id: UUID) { notices.removeAll { $0.id == id } }
+
+    private func favouritesChanged() {
+        nicknames = Dictionary(favourites.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        for id in heard.keys { heard[id]?.nickname = nicknames[id] }
+        for i in devices.indices { devices[i].nickname = nicknames[devices[i].id] }
+        for id in present.keys { present[id]?.nickname = nicknames[id] }
+        if let id = followed?.id { followed?.nickname = nicknames[id] }
+    }
+
+    private func saveFavourites() { if isLoaded { files.save(favourites, named: "bluetooth-favourites") } }
+
+    private func checkFavourites(_ now: Date) {
+        guard !favourites.isEmpty else {
+            if !present.isEmpty { present = [:] }
+            return
+        }
+        if !isPaused {
+            let next = heard.filter { $0.value.isFavourite && now.timeIntervalSince($0.value.lastSeen) < PresenceWatch.leaveAfter }
+            if next != present { present = next }
+        }
+        // Once a minute is often enough to remember when each was last heard.
+        var isChanged = false
+        for i in favourites.indices {
+            guard let d = heard[favourites[i].id], d.lastSeen.timeIntervalSince(favourites[i].lastHeard ?? .distantPast) > 60 else { continue }
+            favourites[i].lastHeard = d.lastSeen
+            favourites[i].lastLevel = d.rssi
+            isChanged = true
+        }
+        if isChanged { saveFavourites() }
+
+        let watched = Set(favourites.filter(\.alerts).map(\.id))
+        for (id, change) in watch.update(watched, now: now, lastHeard: { heard[$0]?.lastSeen }) {
+            // A connected device may stop broadcasting. That isn't leaving.
+            if change == .left, visit?.id == id, visit?.isLive == true { continue }
+            guard let name = nicknames[id] else { continue }
+            notices.append(BluetoothNotice(text: change == .arrived ? "\(name) is here" : "\(name) has gone quiet", isArrival: change == .arrived))
+            if notices.count > 5 { notices.removeFirst() }
+        }
+    }
+
+    // MARK: Staying near
+
+    static let stayTime: TimeInterval = 600
+    static let stayDistance: Double = 200
+
+    /// Devices heard for at least ten minutes that aren't favourites. With location allowed, only those that came along when the phone moved.
+    var companions: [BluetoothDevice] {
+        devices.filter { d in
+            !d.isFavourite && d.lastSeen.timeIntervalSince(d.firstSeen) >= Self.stayTime && (spotAccess != .allowed || d.carried >= Self.stayDistance)
+        }
+        .sorted { $0.carried != $1.carried ? $0.carried > $1.carried : $0.firstSeen < $1.firstSeen }
+    }
+
+    func askForLocation() { spots?.ask() }
 
     /// Listening only runs while one of these views is on screen and the app is in front.
     func show(_ viewer: String, sceneActive active: Bool) {
@@ -231,10 +368,13 @@ final class BluetoothModel {
         let next = currentState
         if state != next { state = next }
         if next != .scanning { disconnect("Bluetooth stopped.") }
-        let listen = next == .scanning && sceneActive && (isPaused ? viewers.contains("finder") : !viewers.isEmpty)
+        let isWatching = favourites.contains(where: \.alerts)
+        let listen = next == .scanning && sceneActive && (isWatching || (isPaused ? viewers.contains("finder") : !viewers.isEmpty))
+        spots?.run(listen)
         if listen, ticker == nil {
             ear?.listen()
             listeningSince = Date()
+            watch.resume(at: listeningSince)
             // Coming back after a pause is not the same as losing the device.
             if follower != nil { follower = SignalFollower(now: Date()) }
             ticker = Task { [weak self] in
@@ -273,17 +413,20 @@ final class BluetoothModel {
             let gap = max(0, now.timeIntervalSince(d.lastSeen))
             d.level += (level - d.level) * (1 - exp(-gap / 1.5))
             d.lastSeen = now
+            if let here = spots?.current {
+                if let from = d.origin { d.carried = max(d.carried, from.distance(to: here)) } else { d.origin = here }
+            }
             heard[s.id] = d
         } else {
             guard heard.count < Self.limit || makeRoom(now) else { return }
             heard[s.id] = BluetoothDevice(id: s.id, advert: s.advert, knownName: s.knownName.flatMap(BluetoothAdvert.cleanName),
-                                          level: level, firstSeen: now, lastSeen: now)
+                                          level: level, firstSeen: now, lastSeen: now, nickname: nicknames[s.id], origin: spots?.current)
         }
     }
 
     /// When full, a newcomer only replaces a device that has gone quiet, so a flood of made-up devices can't push out real ones.
     private func makeRoom(_ now: Date) -> Bool {
-        guard let quiet = heard.values.filter({ $0.id != followedID }).min(by: { $0.lastSeen < $1.lastSeen }),
+        guard let quiet = heard.values.filter({ $0.id != followedID && !$0.isFavourite }).min(by: { $0.lastSeen < $1.lastSeen }),
               now.timeIntervalSince(quiet.lastSeen) > 10 else { return false }
         heard[quiet.id] = nil
         return true
@@ -300,6 +443,7 @@ final class BluetoothModel {
             }
             if next != devices { devices = next }
         }
+        checkFavourites(now)
 
         guard let id = followedID, var f = follower else { return }
         let current = heard[id]

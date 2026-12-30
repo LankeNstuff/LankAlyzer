@@ -29,6 +29,7 @@ struct BluetoothPane: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var open: BluetoothDevice?
+    @State private var showsCompanions = false
     // Kept here so they survive Stop and Start.
     @State private var filter = BluetoothFilter()
     @State private var sort = BluetoothSort.signal
@@ -37,6 +38,8 @@ struct BluetoothPane: View {
         VStack(alignment: .leading, spacing: 20) {
             if model.state == .scanning {
                 BluetoothSummary(devices: model.devices, active: !reduceMotion && !model.isPaused)
+                if !model.favourites.isEmpty { BluetoothFavourites { open = $0 } }
+                BluetoothCompanionsLink { showsCompanions = true }
                 if model.devices.isEmpty {
                     if model.isPaused {
                         EmptyNote(title: "Paused", message: "Nothing was heard before you paused. Tap Resume to keep listening.")
@@ -49,10 +52,13 @@ struct BluetoothPane: View {
             } else {
                 SkyBanner(seed: 27, active: model.state == .starting && !reduceMotion, minHeight: 210) { EmptyView() }
                 BluetoothStateNote(state: model.state)
+                if !model.favourites.isEmpty { BluetoothFavourites { open = $0 } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .navigationDestination(isPresented: $showsCompanions) { BluetoothCompanions() }
         .navigationDestination(item: $open) { BluetoothDetail(device: $0) }
+        .task { model.load() }
         .onAppear { model.show("list", sceneActive: scenePhase == .active) }
         .onDisappear { model.hide("list") }
         .onChange(of: scenePhase) { _, phase in model.setSceneActive(phase == .active) }
@@ -293,14 +299,21 @@ private struct BluetoothSearch: View {
     }
 }
 
-private struct BluetoothRow: View {
+struct BluetoothRow: View {
     let device: BluetoothDevice
+    var note: String?
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: device.symbol).font(.system(size: 18)).foregroundStyle(Ink.ink).frame(width: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(device.displayName).font(.bodyBold).foregroundStyle(device.name == nil ? Ink.soft : Ink.ink).lineLimit(2).multilineTextAlignment(.leading)
-                Text(device.summary).font(.small).foregroundStyle(Ink.soft).lineLimit(2).multilineTextAlignment(.leading)
+                HStack(spacing: 6) {
+                    if device.isFavourite { Image(systemName: "star.fill").font(.small).foregroundStyle(Ink.cobalt).accessibilityLabel("Favourite") }
+                    Text(device.displayName).font(.bodyBold).foregroundStyle(device.name == nil ? Ink.soft : Ink.ink).lineLimit(2).multilineTextAlignment(.leading)
+                }
+                if note == nil, !device.advert.readings.isEmpty {
+                    Text(device.advert.readings.prefix(2).map(\.value).joined(separator: ", ")).font(.bodyText).foregroundStyle(Ink.ink).monospacedDigit().lineLimit(1)
+                }
+                Text(note ?? device.summary).font(.small).foregroundStyle(Ink.soft).lineLimit(2).multilineTextAlignment(.leading)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 6) {

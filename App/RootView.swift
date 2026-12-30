@@ -18,6 +18,8 @@ struct RootView: View {
 
     @AppStorage(Appearance.key) private var appearance = Appearance.system
 
+    @Environment(\.scenePhase) private var scenePhase
+
     init() {
         // "-tab air" opens a given screen; used for automated screenshots.
         let t = UserDefaults.standard.string(forKey: "tab").flatMap(AppTab.init(rawValue:)) ?? .scan
@@ -34,6 +36,9 @@ struct RootView: View {
             }
             TabStrip(tab: $tab)
         }
+        .overlay(alignment: .top) { BluetoothNotices() }
+        // Favourites can be watched for from every screen, not only the Bluetooth one.
+        .onChange(of: scenePhase, initial: true) { _, phase in BluetoothModel.shared.setSceneActive(phase == .active) }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .tint(Ink.cobalt).preferredColorScheme(appearance.scheme)
     }

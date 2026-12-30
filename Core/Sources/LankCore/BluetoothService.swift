@@ -59,15 +59,15 @@ public enum BluetoothService {
         case 0x2A6E:
             guard b.count >= 2 else { return nil }
             let v = Double(Int16(bitPattern: UInt16(b[0]) | UInt16(b[1]) << 8)) / 100
-            return (-100...200).contains(v) ? Line(label: "Temperature", value: String(format: "%.1f °C", v)) : nil
+            return BluetoothReadings.temperature(v)
         case 0x2A6F:
             guard b.count >= 2 else { return nil }
             let v = Double(UInt16(b[0]) | UInt16(b[1]) << 8) / 100
-            return v <= 100 ? Line(label: "Humidity", value: String(format: "%.0f%%", v)) : nil
+            return BluetoothReadings.humidity(v)
         case 0x2A6D:
             guard b.count >= 4 else { return nil }
             let v = Double(UInt32(b[0]) | UInt32(b[1]) << 8 | UInt32(b[2]) << 16 | UInt32(b[3]) << 24) / 1000
-            return (300...1200).contains(v) ? Line(label: "Air pressure", value: String(format: "%.0f hPa", v)) : nil
+            return BluetoothReadings.pressure(v)
         default: return nil
         }
     }
