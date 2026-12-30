@@ -8,42 +8,35 @@ struct BluetoothActions: View {
 
     private let model = BluetoothModel.shared
     @State private var confirming = false
-    @State private var copied = false
 
     private var visit: BluetoothVisit? { model.visit?.id == device.id ? model.visit : nil }
     private var isLive: Bool { visit?.isLive == true }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("What you can do")
+            ActionHeader(title: "Passive", text: "Only listens. The device doesn't notice.")
             VStack(alignment: .leading, spacing: 0) {
-                item("location.fill", "Find it", "Follow Warmer and Colder above.") { EmptyView() }
+                ActionRow(symbol: "location.fill", title: "Find it", text: "Follow Warmer and Colder above.")
                 Hairline()
+                ActionRow(symbol: "star", title: "Get told when it comes or goes", text: "Add it to favourites below, then turn alerts on.")
+                Hairline()
+                ActionRow(symbol: "doc.on.doc", title: "Copy its details", text: "Name, maker, signal and anything it told you.") { CopyButton(title: "Copy", text: summary) }
+                if let tip {
+                    Hairline()
+                    ActionRow(symbol: "app.badge", title: tip.title, text: tip.text)
+                }
+            }
+            .actionCard()
+            ActionHeader(title: "Active", text: "Connects to the device, which may notice.").padding(.top, 8)
+            VStack(alignment: .leading, spacing: 0) {
                 connectItem
                 Hairline()
                 ringItem
-                Hairline()
-                item("doc.on.doc", "Copy its details", "Name, maker, signal and anything it told you.") {
-                    Button(copied ? "Copied" : "Copy") {
-                        UIPasteboard.general.string = summary
-                        copied = true
-                    }
-                    .buttonStyle(LineButtonStyle())
-                }
-                if let tip {
-                    Hairline()
-                    item("app.badge", tip.title, tip.text) { EmptyView() }
-                }
             }
-            .padding(.horizontal, 16).background(Ink.sheet).overlay(CornerFrame())
+            .actionCard()
             if let visit, !visit.details.isEmpty || !visit.offers.isEmpty || visit.otherOffers > 0 { answers(visit) }
             Text("Apps can't see its messages, files or sound, or use it without its agreement.")
                 .font(.small).foregroundStyle(Ink.soft).fixedSize(horizontal: false, vertical: true)
-        }
-        .task(id: copied) {
-            guard copied else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { copied = false }
         }
         .onChange(of: connectText) { _, now in
             if visit != nil { UIAccessibility.post(notification: .announcement, argument: now) }
@@ -53,7 +46,7 @@ struct BluetoothActions: View {
     // MARK: Connect
 
     private var connectItem: some View {
-        item("link", "Connect and read details", connectText) {
+        ActionRow(symbol: "link", title: "Connect and read details", text: connectText) {
             if isLive {
                 Button("Disconnect") { model.disconnect("Disconnected.") }.buttonStyle(LineButtonStyle())
             } else if device.advert.isConnectable != false {
@@ -84,7 +77,7 @@ struct BluetoothActions: View {
     // MARK: Ring
 
     private var ringItem: some View {
-        item("bell.fill", "Make it beep", ringText) {
+        ActionRow(symbol: "bell.fill", title: "Make it beep", text: ringText) {
             if isLive, let visit, visit.canRing {
                 Button(visit.isRinging ? "Stop" : "Beep") { model.ring(!visit.isRinging) }.buttonStyle(LineButtonStyle())
             }
@@ -132,22 +125,6 @@ struct BluetoothActions: View {
         var parts = visit.offers
         if visit.otherOffers > 0 { parts.append("\(visit.otherOffers) only its own app understands") }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
-    }
-
-    private func item<Action: View>(_ symbol: String, _ title: String, _ text: String, @ViewBuilder action: () -> Action) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).foregroundStyle(Ink.ink).frame(width: 26).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.bodyBold).foregroundStyle(Ink.ink)
-                    Text(text).font(.small).foregroundStyle(Ink.soft).fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-                action()
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 14)
     }
 
     private var summary: String {

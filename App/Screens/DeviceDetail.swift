@@ -35,7 +35,10 @@ struct DeviceDetail: View {
                 DeviceHeader(device: d.labelled(written), isDemo: showsDemo)
                 if !isStored && model.canLabel(d) { editButton(d) }
                 if let note = written?.note { noteCard(note) }
-                if canInspect && !isStored && !d.isSelf && d.ip != nil { DeviceCheckButton(device: d) }
+                DevicePassive(device: d.labelled(written), networkKey: isStored ? recordKey : model.lastScan?.networkKey)
+                if canInspect && !isStored && !d.isSelf && d.ip != nil {
+                    DeviceActive(device: d.labelled(written)) { DeviceCheckButton(device: d) }
+                }
                 facts(d, written)
                 services(d)
                 ports(d)
@@ -148,7 +151,7 @@ private struct DeviceCheckButton: View {
                 Task { await model.inspect(device) }
             } label: {
                 HStack(spacing: 10) {
-                    Text(isChecking ? "Checking" : "Check again")
+                    Text(isChecking ? "Checking" : "Check it")
                     Spacer()
                     if isChecking {
                         ProgressView().tint(Ink.onInk)
@@ -159,7 +162,7 @@ private struct DeviceCheckButton: View {
             }
             .buttonStyle(SlabButtonStyle())
             .disabled(model.inspectingID != nil || model.isScanning)
-            Text("Contacts this device to measure its response time and look for open ports. Only check devices you own or have permission to test.")
+            Text("Measures its response time and looks for open ports. Doing this first finds more things to open below.")
                 .font(.small).foregroundStyle(Ink.soft).fixedSize(horizontal: false, vertical: true)
         }
     }

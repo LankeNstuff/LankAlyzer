@@ -360,3 +360,45 @@ enum ICMPEcho {
         return ~UInt16(s)
     }
 }
+
+// MARK: - Asking one device for its control page
+
+extension Prober {
+    /// Asks this one device, not the whole network, where it describes itself. That works without Apple's multicast permission.
+    /// Returns only addresses on the device itself.
+    public func descriptionPages(of ip: IPv4, timeout: TimeInterval = 1.6) async -> [URL] {
+        let interface = interface
+        return await withCheckedContinuation { done in
+            Thread.detachNewThread { done.resume(returning: askForDescriptions(ip, interface: interface, timeout: timeout)) }
+        }
+    }
+}
+
+private func askForDescriptions(_ ip: IPv4, interface: String?, timeout: TimeInterval) -> [URL] {
+    guard let fd = makeSocket(datagramKind, 0, interface: interface) else { return [] }
+    defer { closeSocket(fd) }
+    for target in ["upnp:rootdevice", "ssdp:all"] {
+        let ask = [UInt8]("M-SEARCH * HTTP/1.1\r\nHOST: \(ip):1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: \(target)\r\n\r\n".utf8)
+        _ = withAddress(ip, 1900) { sendto(fd, ask, ask.count, 0, $0, $1) }
+    }
+    var found: [URL] = [], buffer = [UInt8](repeating: 0, count: 2048)
+    let end = Date().addingTimeInterval(timeout)
+    while found.count < 8 {
+        let left = end.timeIntervalSinceNow
+        guard left > 0 else { break }
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        guard poll(&p, 1, Int32(left * 1000) + 1) > 0 else { break }
+        var from = sockaddr_in(), len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let n = withUnsafeMutablePointer(to: &from) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buffer, buffer.count, 0, $0, &len) }
+        }
+        guard n > 0 else { break }
+        guard IPv4(value: UInt32(bigEndian: from.sin_addr.s_addr)) == ip else { continue }
+        for line in String(decoding: buffer[0 ..< n], as: UTF8.self).components(separatedBy: "\r\n") where line.lowercased().hasPrefix("location:") {
+            if let url = URL(string: line.dropFirst(9).trimmingCharacters(in: .whitespaces)), url.scheme == "http", url.host == ip.description, !found.contains(url) {
+                found.append(url)
+            }
+        }
+    }
+    return found
+}
